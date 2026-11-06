@@ -35,7 +35,7 @@ const PACKAGES = {
   device: ['contracts'],
   actions: ['contracts', 'device'],
   perception: ['contracts', 'device', 'inference'],
-  target: ['contracts'],
+  target: ['contracts', 'inference'],
   plan: ['contracts', 'target'],
   explore: ['contracts', 'perception', 'actions', 'plan', 'inference'],
   store: ['contracts'],
