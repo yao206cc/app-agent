@@ -8,6 +8,7 @@
     "dev": "tsx src/index.ts",
     "demo:hdc": "tsx src/cli/demo-hdc.ts",
     "demo:perception": "tsx src/cli/demo-perception.ts",
+    "demo:prd": "tsx src/cli/demo-prd.ts",
     "build": "tsc",
     "lint": "eslint src/",
     "format": "prettier --write src/",
