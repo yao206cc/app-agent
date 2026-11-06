@@ -6,10 +6,12 @@
  */
 import { loadConfigFromEnv } from '../config/index.js';
 import { logger } from '../logger/index.js';
+import { discoverDevices, selectDevice } from '../device/discovery.js';
 import { createDevice } from '../device/registry.js';
-import { findElementCenter } from '../device/adapters/hdc/layout.js';
+import { findElementCenter } from '../perception/index.js';
 import { runSteps, type Step, type StepResult } from '../runner/index.js';
 import { FileStore } from '../store/index.js';
+import { readFlag } from './args.js';
 
 const TARGET_TEXT = '我的';
 /**
@@ -33,21 +35,27 @@ function sleep(ms: number): Promise<void> {
 
 async function main(): Promise<void> {
   const config = loadConfigFromEnv();
-  const serial = config.device.serial;
-  if (serial === undefined) {
-    throw new Error(
-      '缺少 DEVICE_SERIAL：请在 .env 里填 connect-key（hdc list targets -v 现取）；多设备时必须指定',
-    );
-  }
-
   const device = createDevice('hdc', {
     hdcPath: config.hdc.path,
     timeoutMs: config.hdc.timeoutMs,
   });
   const store = new FileStore(config.run.runsDir);
 
+  // 设备选择三层优先级：--device > .env DEVICE_SERIAL > 自动发现（USB 优先，docs/05 §3.4）
+  const entries = await discoverDevices({
+    hdcPath: config.hdc.path,
+    timeoutMs: config.hdc.timeoutMs,
+  });
+  const choice = selectDevice({
+    cli: readFlag(process.argv.slice(2), 'device'),
+    env: config.device.serial,
+    entries,
+  });
+  const serial = choice.serial;
+
   await device.connect({ serial });
-  logger.info('[1/' + TOTAL_STEPS + '] 连接设备 ' + serial + ' ✔');
+  const origin = choice.transport === undefined ? choice.source : choice.source + ' / ' + choice.transport;
+  logger.info('[1/' + TOTAL_STEPS + '] 连接设备 ' + serial + '（' + origin + '）✔');
 
   await device.launch(config.app.bundleName, config.app.ability, config.app.uri);
   await sleep(SETTLE_MS);
