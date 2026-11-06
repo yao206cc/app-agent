@@ -1,0 +1,91 @@
+/**
+ * hdc 命令拼装（命令来源：docs/10 §三/§五/§六/§七/§八）。
+ *
+ * 只拼参数，不执行；执行在 driver.ts。
+ * 设备端路径写死在这里，是因为 hdc 只允许 /data/local/tmp/（docs/10 §6.1/§7.1），
+ * 属于 device 包内的具名常量，符合 AGENTS.md §3.3 的例外。
+ */
+import type { Point } from '../../../contracts/index.js';
+
+/** 设备端固定文件名：覆盖写，不累积垃圾（docs/10 §6.3）。 */
+export const REMOTE_SCREENSHOT = '/data/local/tmp/agent_shot.png';
+export const REMOTE_LAYOUT = '/data/local/tmp/agent_layout.json';
+
+/** uitest uiInput swipe 的速度合法区间（docs/10 §八）。 */
+const MIN_SWIPE_VELOCITY = 200;
+const MAX_SWIPE_VELOCITY = 40000;
+
+export function listTargetsArgs(): string[] {
+  return ['list', 'targets', '-v'];
+}
+
+export function startArgs(bundleId: string, ability?: string, uri?: string): string[] {
+  if (uri !== undefined) return ['shell', 'aa', 'start', '-U', uri];
+  if (ability !== undefined) return ['shell', 'aa', 'start', '-b', bundleId, '-a', ability];
+  return ['shell', 'aa', 'start', '-b', bundleId];
+}
+
+/**
+ * 真机实测（2026-11-06）：`aa force-stop -b <bundle>` 报 10104002，
+ * `aa help` 的签名是 `force-stop <bundle-name>`（位置参数）。
+ */
+export function forceStopArgs(bundleId: string): string[] {
+  return ['shell', 'aa', 'force-stop', bundleId];
+}
+
+/** 查包信息，用于取 mainElementName（默认入口 Ability）。 */
+export function bundleDumpArgs(bundleId: string): string[] {
+  return ['shell', 'bm', 'dump', '-n', bundleId];
+}
+
+export function screenCapArgs(): string[] {
+  return ['shell', 'uitest', 'screenCap', '-p', REMOTE_SCREENSHOT];
+}
+
+export function dumpLayoutArgs(): string[] {
+  return ['shell', 'uitest', 'dumpLayout', '-p', REMOTE_LAYOUT];
+}
+
+/** 参数顺序：file recv <设备端> <本地>（真机实测可用，docs/10 §6.3）。 */
+export function fileRecvArgs(remotePath: string, localPath: string): string[] {
+  return ['file', 'recv', remotePath, localPath];
+}
+
+export function clickArgs(point: Point): string[] {
+  return ['shell', 'uitest', 'uiInput', 'click', String(point.x), String(point.y)];
+}
+
+/** longClick 不接受时长参数（docs/10 §八）。 */
+export function longClickArgs(point: Point): string[] {
+  return ['shell', 'uitest', 'uiInput', 'longClick', String(point.x), String(point.y)];
+}
+
+/** 把 durationMs 换算成速度 px/s，并夹到 200–40000（docs/05 §3.2.1）。 */
+export function swipeVelocity(from: Point, to: Point, durationMs: number): number {
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  const seconds = Math.max(durationMs, 1) / 1000;
+  const raw = Math.round(distance / seconds);
+  return Math.min(MAX_SWIPE_VELOCITY, Math.max(MIN_SWIPE_VELOCITY, raw));
+}
+
+export function swipeArgs(from: Point, to: Point, durationMs: number): string[] {
+  return [
+    'shell',
+    'uitest',
+    'uiInput',
+    'swipe',
+    String(from.x),
+    String(from.y),
+    String(to.x),
+    String(to.y),
+    String(swipeVelocity(from, to, durationMs)),
+  ];
+}
+
+export function keyEventArgs(code: 'back' | 'home'): string[] {
+  return ['shell', 'uitest', 'uiInput', 'keyEvent', code === 'back' ? 'Back' : 'Home'];
+}
+
+export function inputTextArgs(point: Point, text: string): string[] {
+  return ['shell', 'uitest', 'uiInput', 'inputText', String(point.x), String(point.y), text];
+}
