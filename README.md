@@ -170,11 +170,23 @@ npm run dev -- --device emulator-5554 --max-steps 100
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `--device <name>` | 设备名（覆盖 DEVICE_NAME） | .env |
+| `--device <serial>` | 设备序列号（覆盖 DEVICE_NAME），即 `adb devices` 的 serial | .env / 自动发现 |
 | `--app-package <pkg>` | App 包名 | .env |
 | `--app-activity <act>` | 启动 Activity | .env |
 | `--max-steps <n>` | 最大探索步数 | 50 |
 | `--max-depth <n>` | 最大探索深度 | 5 |
+| `--list-devices` | 仅列出 adb 可见设备后退出 | - |
+
+### 设备发现
+
+`DEVICE_NAME` 留空时自动通过 `adb devices -l` 发现设备：0 台报错并给出提示、
+1 台自动选中、多台交互式选择（非 TTY 环境需用 `--device` 指定）。
+
+设备序列号会作为 `appium:udid` 传给 Appium —— UiAutomator2 实际按 `udid`
+选择设备，`deviceName` 只用于满足 W3C 能力校验。
+
+> 前置：Appium 3.x 需先安装驱动 `appium driver install uiautomator2`，
+> 否则建会话会报 `Could not find a driver for automationName 'UiAutomator2'`。
 
 ## 数据产物
 
