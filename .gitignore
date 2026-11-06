@@ -1,5 +1,59 @@
-node_modules
-dist
-.env
+# ---------- 依赖 ----------
+node_modules/
+.npm-cache/
+.pnpm-store/
+
+# ---------- 构建产物 ----------
+dist/
+build/
+out/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+
+# ---------- 运行时产物（跑一次就变的东西，一律不入库）----------
 data/
-.npm-cache
+runs/
+artifacts/
+screenshots/
+tmp/
+.tmp/
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# 运行时数据库
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ---------- 环境变量 / 密钥 ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---------- 工具链本地状态 ----------
+# CodeGraph 索引：二进制 db + daemon socket，每人本地重建，不入库
+.codegraph/
+# JoyCode 本地缓存；注意 modes/ 与 skills/ 是团队资产，必须入库，所以不能整目录忽略
+.joycode/cache/
+.joycode/logs/
+.joycode/tmp/
+# 锁文件只保留 npm 一份（package-lock.json 已入库）
+pnpm-lock.yaml
+yarn.lock
+
+# ---------- 编辑器 / 操作系统 ----------
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp

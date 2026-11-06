@@ -1,0 +1,15 @@
+---
+description: 项目硬规则入口（配置外置 / 包边界 / 提交前验证）
+alwaysApply: true
+---
+
+## 施工硬规则（详见根目录 AGENTS.md）
+
+动手前必读根目录 `AGENTS.md`，它是唯一入口。四条最常被违反的：
+
+1. **配置一律外置**：设备序列号、bundleName、Ability、URI、host、端口、模型名、API Key、超时、步数上限，只能来自 `.env` 或脚手架，**禁止写进代码**；只有 `src/config` 能读 `process.env`。
+2. **包依赖只能按 `docs/04-架构设计.md` §4.1 的矩阵**：`judge` 不碰 `device`，`plan` 不碰 `device`，`device` 不懂业务，`runner` 是唯一同时碰 `device` 和 `store` 的包。
+3. **提交前必须跑 `npm run verify`**（= build + lint + check:arch），没跑过不许说完成。
+4. **不许新建文档、不许新增依赖、不许顺手重构**；`src/` 是存量区，只许减少。
+
+机器闸门：`npm run check:arch`（ARCH-01~07，规则说明见 `docs/07-施工准则.md` 第十章）。
