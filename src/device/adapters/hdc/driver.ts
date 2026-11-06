@@ -4,13 +4,13 @@
  * 只做 IO：不认识业务，不读 env，不写日志（docs/04 §4.2 承重墙 4）。
  * 三处平台能力差异按 docs/05 §3.2.1 显式处理，不许悄悄忽略。
  */
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LayoutNode, Point } from '../../../contracts/index.js';
 import type { DevicePort, DeviceTarget } from '../../port.js';
 import { HdcError, classifyAaFailure } from './errors.js';
+import { runHdc, type CommandResult } from './exec.js';
 import { parseLayout } from './layout.js';
 import {
   REMOTE_LAYOUT,
@@ -30,12 +30,6 @@ import {
 export interface HdcDriverOptions {
   hdcPath: string;
   timeoutMs: number;
-}
-
-interface CommandResult {
-  stdout: string;
-  stderr: string;
-  code: number;
 }
 
 const MAIN_ELEMENT_PATTERN = /"mainElementName"\s*:\s*"([^"]+)"/;
@@ -180,26 +174,6 @@ export class HdcDevice implements DevicePort {
 
   private exec(args: string[]): Promise<CommandResult> {
     const full = this.serial === '' ? args : ['-t', this.serial, ...args];
-    return new Promise<CommandResult>((resolve, reject) => {
-      execFile(
-        this.options.hdcPath,
-        full,
-        { timeout: this.options.timeoutMs, maxBuffer: 16 * 1024 * 1024 },
-        (error, stdout, stderr) => {
-          if (error !== null && typeof error.code === 'string') {
-            reject(
-              new HdcError(
-                'command-failed',
-                '执行 hdc 失败：' + error.message + '（检查 HDC_PATH 或 hdc 是否在 PATH）',
-                String(stderr),
-              ),
-            );
-            return;
-          }
-          const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1;
-          resolve({ stdout: String(stdout), stderr: String(stderr), code });
-        },
-      );
-    });
+    return runHdc(this.options.hdcPath, this.options.timeoutMs, full);
   }
 }
