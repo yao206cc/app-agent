@@ -6,11 +6,22 @@
  */
 import { config as loadDotenv } from 'dotenv';
 
+/** 一组 OpenAI 兼容模型配置：三个键必须同时存在或同时留空。 */
+export interface ModelConfig {
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}
+
 export interface AppConfig {
   device: { serial?: string };
   app: { bundleName: string; ability?: string; uri?: string };
   hdc: { path: string; timeoutMs: number };
-  vision: { baseUrl?: string; model?: string; apiKey?: string };
+  vision: ModelConfig;
+  /** PRD → 定点用的模型（docs/04 §七：target 允许调 LLM） */
+  reasoning: ModelConfig;
+  /** 读 JoySpace 的外部命令前缀，鉴权由它负责（docs/09 Q10） */
+  joyspace: { cmd: string };
   run: { runsDir: string };
 }
 
@@ -19,16 +30,37 @@ export interface AppConfig {
  * - hdc 默认走 PATH；DevEco 装在非标准路径时用 HDC_PATH 覆盖
  * - 超时 10s：单条 hdc 命令正常耗时远小于它（真机实测 dumpLayout 约 2s）
  * - 产物目录 data/runs：相对仓库根，属运行产物，不进 git
+ * - JoySpace 默认走 o2 的 webcli：换工具只改 JOYSPACE_CMD，不改代码
  */
 const DEFAULT_HDC_PATH = 'hdc';
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_RUNS_DIR = 'data/runs';
+const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
   const raw = env[key];
   if (raw === undefined) return undefined;
   const value = raw.trim();
   return value === '' ? undefined : value;
+}
+
+/** 三个键必须同时配置或同时留空：半套配置比没配更坑。 */
+function readModel(env: NodeJS.ProcessEnv, prefix: string): ModelConfig {
+  const baseUrl = readOptional(env, prefix + '_BASE_URL');
+  const model = readOptional(env, prefix + '_NAME');
+  const apiKey = readOptional(env, prefix + '_API_KEY');
+  const count = [baseUrl, model, apiKey].filter((value) => value !== undefined).length;
+  if (count !== 0 && count !== 3) {
+    throw new Error(
+      prefix +
+        '_BASE_URL / ' +
+        prefix +
+        '_NAME / ' +
+        prefix +
+        '_API_KEY 必须同时配置或同时留空（参考 .env.example）',
+    );
+  }
+  return count === 3 ? { baseUrl, model, apiKey } : {};
 }
 
 /**
@@ -43,18 +75,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     );
   }
 
-  const visionBaseUrl = readOptional(env, 'VISION_MODEL_BASE_URL');
-  const visionModel = readOptional(env, 'VISION_MODEL_NAME');
-  const visionApiKey = readOptional(env, 'VISION_MODEL_API_KEY');
-  const visionCount = [visionBaseUrl, visionModel, visionApiKey].filter(
-    (value) => value !== undefined,
-  ).length;
-  if (visionCount !== 0 && visionCount !== 3) {
-    throw new Error(
-      '视觉模型配置不完整：VISION_MODEL_BASE_URL / VISION_MODEL_NAME / VISION_MODEL_API_KEY 必须同时配置或同时留空（参考 .env.example）',
-    );
-  }
-
   return {
     device: { serial: readOptional(env, 'DEVICE_SERIAL') },
     app: {
@@ -66,10 +86,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       path: readOptional(env, 'HDC_PATH') ?? DEFAULT_HDC_PATH,
       timeoutMs: DEFAULT_TIMEOUT_MS,
     },
-    vision:
-      visionCount === 3
-        ? { baseUrl: visionBaseUrl, model: visionModel, apiKey: visionApiKey }
-        : {},
+    vision: readModel(env, 'VISION_MODEL'),
+    reasoning: readModel(env, 'REASONING_MODEL'),
+    joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
     run: { runsDir: DEFAULT_RUNS_DIR },
   };
 }
@@ -79,3 +98,4 @@ export function loadConfigFromEnv(): AppConfig {
   loadDotenv();
   return loadConfig(process.env);
 }
+
