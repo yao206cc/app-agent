@@ -1,0 +1,116 @@
+/**
+ * 证据落盘（docs/05 §4.2 目录布局）。
+ *
+ * 只存取，不解释：不认识动作含义，也不判断对错（docs/04 §4.1）。
+ * 目录形如 data/runs/<runId>/step-001/{screenshot.png,layout.json}。
+ */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { LayoutNode } from '../contracts/index.js';
+
+export interface StepArtifacts {
+  index: number;
+  intent: string;
+  screenshotPath: string;
+  layoutPath: string | null;
+  capturedAt: string;
+}
+
+export interface RunRecord {
+  runId: string;
+  startedAt: string;
+  finishedAt?: string;
+  status: 'running' | 'completed' | 'failed';
+  device: string;
+  bundleName: string;
+  steps: StepArtifacts[];
+}
+
+export interface CreateRunInput {
+  device: string;
+  bundleName: string;
+}
+
+export interface SaveStepInput {
+  index: number;
+  intent: string;
+  screenshot: Buffer;
+  layout: LayoutNode | null;
+}
+
+function pad(value: number, width: number): string {
+  return String(value).padStart(width, '0');
+}
+
+function buildRunId(now: Date): string {
+  const date = String(now.getFullYear()) + pad(now.getMonth() + 1, 2) + pad(now.getDate(), 2);
+  const time = pad(now.getHours(), 2) + pad(now.getMinutes(), 2) + pad(now.getSeconds(), 2);
+  return 'run-' + date + '-' + time + '-' + pad(now.getMilliseconds(), 3);
+}
+
+/** 证据目录命名：step-001（三位补零，docs/07 §四）。 */
+export function stepDirName(index: number): string {
+  return 'step-' + pad(index, 3);
+}
+
+export class FileStore {
+  private readonly runsDir: string;
+
+  constructor(runsDir: string) {
+    this.runsDir = runsDir;
+  }
+
+  async createRun(input: CreateRunInput): Promise<RunRecord> {
+    const now = new Date();
+    const record: RunRecord = {
+      runId: buildRunId(now),
+      startedAt: now.toISOString(),
+      status: 'running',
+      device: input.device,
+      bundleName: input.bundleName,
+      steps: [],
+    };
+    await mkdir(join(this.runsDir, record.runId), { recursive: true });
+    await this.writeRun(record);
+    return record;
+  }
+
+  async saveStep(run: RunRecord, input: SaveStepInput): Promise<StepArtifacts> {
+    const dir = join(this.runsDir, run.runId, stepDirName(input.index));
+    await mkdir(dir, { recursive: true });
+
+    const screenshotPath = join(dir, 'screenshot.png');
+    await writeFile(screenshotPath, input.screenshot);
+
+    let layoutPath: string | null = null;
+    if (input.layout !== null) {
+      layoutPath = join(dir, 'layout.json');
+      await writeFile(layoutPath, JSON.stringify(input.layout, null, 2), 'utf8');
+    }
+
+    const artifacts: StepArtifacts = {
+      index: input.index,
+      intent: input.intent,
+      screenshotPath,
+      layoutPath,
+      capturedAt: new Date().toISOString(),
+    };
+    run.steps.push(artifacts);
+    await this.writeRun(run);
+    return artifacts;
+  }
+
+  async finish(run: RunRecord, status: 'completed' | 'failed'): Promise<void> {
+    run.status = status;
+    run.finishedAt = new Date().toISOString();
+    await this.writeRun(run);
+  }
+
+  private async writeRun(run: RunRecord): Promise<void> {
+    await writeFile(
+      join(this.runsDir, run.runId, 'run.json'),
+      JSON.stringify(run, null, 2),
+      'utf8',
+    );
+  }
+}
