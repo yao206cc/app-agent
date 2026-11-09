@@ -5,7 +5,7 @@
  * 坐标不在这一层解析：PRD 里没有坐标，selector → 坐标是 perception 的活。
  * 本层只把「要做什么」排好序，并记住每条定点占了哪几步，供 judge 归证据。
  */
-import type { Action, Step, VerificationPoint } from '../contracts/index.js';
+import type { PlannedAction, Step, VerificationPoint } from '../contracts/index.js';
 
 export interface PointGroup {
   pointId: string;
@@ -19,7 +19,7 @@ export interface PlannedRun {
   groups: PointGroup[];
 }
 
-function describeAction(action: Action): string {
+function describeAction(action: PlannedAction): string {
   switch (action.type) {
     case 'tap':
       return '点击 (' + action.point.x + ',' + action.point.y + ')';
@@ -47,6 +47,10 @@ function describeAction(action: Action): string {
       return '启动 ' + action.bundleId;
     case 'wait':
       return '等待 ' + action.ms + 'ms';
+    case 'tapText':
+      return '点击「' + (action.selector.text ?? action.selector.type ?? '?') + '」';
+    case 'scroll':
+      return '滚动 ' + action.direction + ' ' + Math.round(action.distanceRatio * 100) + '%';
   }
 }
 
@@ -65,7 +69,7 @@ export function planPoints(points: VerificationPoint[]): PlannedRun {
 
   for (const point of points) {
     const stepIndexes: number[] = [];
-    const push = (intent: string, phase: Step['phase'], action?: Action): void => {
+    const push = (intent: string, phase: Step['phase'], action?: PlannedAction): void => {
       const step: Step = { index: nextIndex, intent: '[' + point.id + '] ' + intent, pointId: point.id, phase };
       if (action !== undefined) step.action = action;
       steps.push(step);
