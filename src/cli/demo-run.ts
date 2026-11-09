@@ -6,20 +6,30 @@
  *   npm run demo:run -- --points ... --goto 购物车 --goto-region bottom
  *   npm run demo:run -- --points ... --goto cart-edit-mode-label=编辑
  *
- * `--goto` 两种写法：
- *   --goto <文案>            全局导航：所有定点之前执行一次（可重复，受 --goto-region 约束）
- *   --goto <pointId>=<文案>  定点导航：该定点之前执行（可重复，同一 id 按顺序执行，不受 region 约束）
+ * `--goto` 两种作用域：
+ *   --goto <动作>            全局导航：所有定点之前执行一次（可重复，受 --goto-region 约束）
+ *   --goto <pointId>=<动作>  定点导航：该定点之前执行（可重复，同一 id 按顺序执行，不受 region 约束）
+ *
+ * 动作三种写法：
+ *   <文案>          按文案点击（默认，精确或包含匹配）
+ *   key:back        按键（back / home）：跨页返回，页面上的箭头没有文案，只能按键
+ *   tap:<x>,<y>     按坐标点击：给没有文案的元素兜底（如营销浮层右上角的关闭 X）
+ *   scroll:top      滚回页面顶部（scroll:bottom 滚到底）：定点之间共享滚动位置，前一条滚过会影响后一条
  *
  * 为什么定点导航不吃 --goto-region：全局导航通常点底部 tab（需要 region 区分同名标题），
  * 而定点导航点的是当前页面里的按钮（如右上角「编辑」），套 bottom 会直接找不到。
+ *
+ * 为什么要有 key / tap：文案匹配不到的元素（返回箭头、浮层关闭按钮）以前只能人工改 points.json，
+ * 那是把「导航」混进「定点」，重跑一次就要改一次；导航归导航，定点保持 PRD 原样。
  *
  * 退出码：0 = 全部步骤执行完成；1 = 定点不合法 / 导航失败 / 任一步失败。
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadConfigFromEnv } from '../config/index.js';
-import type { ElementSelector, Step } from '../contracts/index.js';
+import type { ElementSelector, Point, Step } from '../contracts/index.js';
 import { discoverDevices, selectDevice } from '../device/discovery.js';
+import type { DevicePort } from '../device/port.js';
 import { createDevice } from '../device/registry.js';
 import { logger } from '../logger/index.js';
 import { planPoints } from '../plan/index.js';
@@ -31,11 +41,117 @@ import { readFlag, readFlags } from './args.js';
 
 const REGIONS = ['top', 'bottom', 'left', 'right', 'center'] as const;
 
+const KEY_CODES = ['back', 'home'] as const;
+/** 导航后等页面稳定：与 runner 的点击等待同源（实测切页 2~3s 才出内容）。 */
+const NAV_SETTLE_MS = 3000;
+
+/** 一次导航动作：文案点击 / 按键 / 坐标点击。 */
+type NavStep =
+  | { kind: 'text'; text: string }
+  | { kind: 'key'; code: (typeof KEY_CODES)[number] }
+  | { kind: 'tap'; point: Point }
+  | { kind: 'scroll'; to: 'top' | 'bottom' };
+
 interface Navigation {
   /** 全局导航：所有定点之前执行一次 */
-  global: string[];
-  /** 定点导航：pointId -> 文案序列 */
-  byPoint: Map<string, string[]>;
+  global: NavStep[];
+  /** 定点导航：pointId -> 动作序列 */
+  byPoint: Map<string, NavStep[]>;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** 解析一个导航动作。写法不认识就报错，不猜。 */
+function parseNavStep(raw: string): NavStep {
+  if (raw.startsWith('key:')) {
+    const code = raw.slice('key:'.length).trim();
+    const hit = KEY_CODES.find((item) => item === code);
+    if (hit === undefined) {
+      throw new Error('导航 ' + raw + ' 不合法：key: 后面只能是 ' + KEY_CODES.join(' / '));
+    }
+    return { kind: 'key', code: hit };
+  }
+  if (raw === 'scroll:top' || raw === 'scroll:bottom') {
+    return { kind: 'scroll', to: raw === 'scroll:top' ? 'top' : 'bottom' };
+  }
+  if (raw.startsWith('tap:')) {
+    const parts = raw.slice('tap:'.length).split(',');
+    const x = Number(parts[0]);
+    const y = Number(parts[1]);
+    if (parts.length !== 2 || !Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0) {
+      throw new Error('导航 ' + raw + ' 不合法：坐标写法是 tap:<x>,<y>，x / y 必须是非负整数');
+    }
+    return { kind: 'tap', point: { x, y } };
+  }
+  return { kind: 'text', text: raw };
+}
+
+const NAV_SCROLL_SWIPES = 3;
+/** 起止点占屏高比例：避开顶部标题与底部操作栏，手势才落得到列表上。 */
+const NAV_SCROLL_NEAR_RATIO = 0.75;
+const NAV_SCROLL_FAR_RATIO = 0.15;
+/** 与 runner 的滚动时长同源：太快会被当 fling 甩过头。 */
+const NAV_SCROLL_DURATION_MS = 2000;
+
+/**
+ * 滚到页面顶部 / 底部。
+ *
+ * 定点之间共享滚动位置：前一条定点 scroll 过，后一条的断言就落在「页面中间」，
+ * 首屏元素找不到（2026-11-09 实测：全球购定点滚下去后，编辑态定点判成 fail）。
+ * 固定滑 3 次（每次 60% 屏高）而不是「滑到不动为止」：次数确定，不会因为页面卡顿无限滑。
+ */
+async function scrollToEdge(device: DevicePort, to: 'top' | 'bottom'): Promise<void> {
+  const layout = await device.layout();
+  if (layout === null) throw new Error('拿不到布局树：无法按屏幕高度滚动');
+  const bounds = layout.bounds;
+  const height = bounds.bottom - bounds.top;
+  const x = Math.round((bounds.left + bounds.right) / 2);
+  const near = Math.round(bounds.top + height * NAV_SCROLL_NEAR_RATIO);
+  const far = Math.round(bounds.top + height * NAV_SCROLL_FAR_RATIO);
+  // 回顶部 = 手指往下滑；去底部 = 手指往上滑。
+  const from: Point = { x, y: to === 'top' ? far : near };
+  const toPoint: Point = { x, y: to === 'top' ? near : far };
+  for (let index = 0; index < NAV_SCROLL_SWIPES; index += 1) {
+    await device.swipe(from, toPoint, NAV_SCROLL_DURATION_MS);
+    await sleep(NAV_SETTLE_MS);
+  }
+}
+
+/** 执行一次导航动作。文案走 tapByText（自带等待），按键与坐标在这里补等待。 */
+async function runNav(
+  device: DevicePort,
+  step: NavStep,
+  region: ElementSelector['region'],
+  label: string,
+): Promise<void> {
+  switch (step.kind) {
+    case 'text': {
+      const target = await tapByText(device, step.text, region);
+      logger.info(label + '：点击「' + step.text + '」(' + target.x + ',' + target.y + ')');
+      return;
+    }
+    case 'key': {
+      await device.key(step.code);
+      await sleep(NAV_SETTLE_MS);
+      logger.info(label + '：按键 ' + step.code);
+      return;
+    }
+    case 'tap': {
+      await device.tap(step.point);
+      await sleep(NAV_SETTLE_MS);
+      logger.info(label + '：点击坐标 (' + step.point.x + ',' + step.point.y + ')');
+      return;
+    }
+    case 'scroll': {
+      await scrollToEdge(device, step.to);
+      logger.info(label + '：滚到' + (step.to === 'top' ? '顶部' : '底部'));
+      return;
+    }
+  }
 }
 
 function readLimit(argv: string[]): number | undefined {
@@ -55,21 +171,21 @@ function readRegion(argv: string[]): ElementSelector['region'] {
 }
 
 function readNavigation(argv: string[]): Navigation {
-  const global: string[] = [];
-  const byPoint = new Map<string, string[]>();
+  const global: NavStep[] = [];
+  const byPoint = new Map<string, NavStep[]>();
   for (const raw of readFlags(argv, 'goto')) {
     const separator = raw.indexOf('=');
     if (separator === -1) {
-      global.push(raw);
+      global.push(parseNavStep(raw));
       continue;
     }
     const pointId = raw.slice(0, separator).trim();
-    const text = raw.slice(separator + 1).trim();
-    if (pointId === '' || text === '') {
-      throw new Error('--goto 的定点导航写法是 <pointId>=<文案>，实际是 ' + raw);
+    const action = raw.slice(separator + 1).trim();
+    if (pointId === '' || action === '') {
+      throw new Error('--goto 的定点导航写法是 <pointId>=<动作>，实际是 ' + raw);
     }
     const list = byPoint.get(pointId) ?? [];
-    list.push(text);
+    list.push(parseNavStep(action));
     byPoint.set(pointId, list);
   }
   return { global, byPoint };
@@ -128,9 +244,8 @@ async function main(): Promise<void> {
   await openApp(device, config.app);
   logger.info('已启动 ' + config.app.bundleName);
 
-  for (const text of nav.global) {
-    const target = await tapByText(device, text, region);
-    logger.info('全局导航：点击「' + text + '」(' + target.x + ',' + target.y + ')');
+  for (const step of nav.global) {
+    await runNav(device, step, region, '全局导航');
   }
 
   const store = new FileStore(config.run.runsDir);
@@ -147,9 +262,8 @@ async function main(): Promise<void> {
 
   try {
     for (const group of plan.groups) {
-      for (const text of nav.byPoint.get(group.pointId) ?? []) {
-        const target = await tapByText(device, text);
-        logger.info('[' + group.pointId + '] 导航：点击「' + text + '」(' + target.x + ',' + target.y + ')');
+      for (const step of nav.byPoint.get(group.pointId) ?? []) {
+        await runNav(device, step, undefined, '[' + group.pointId + '] 导航');
       }
 
       const steps: Step[] = [];
