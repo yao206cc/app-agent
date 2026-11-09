@@ -4,17 +4,13 @@
  * 唯一同时碰 device 和 store 的包（docs/04 §4.2 承重墙 1）。
  * 每步：执行动作（可选）→ 观测 → 落盘；任一步失败立即停并标记 failed。
  */
-import type { Action } from '../contracts/index.js';
+import type { Step } from '../contracts/index.js';
 import type { DevicePort } from '../device/port.js';
 import { executeAction } from '../actions/index.js';
 import type { FileStore, RunRecord, StepArtifacts } from '../store/index.js';
 
-export interface Step {
-  index: number;
-  intent: string;
-  /** 省略表示「只观测不操作」，用于纯截图步骤 */
-  action?: Action;
-}
+/** 步骤契约在 contracts（docs/05 §2.6）；这里转出去，调用方不必知道它搬过家。 */
+export type { Step } from '../contracts/index.js';
 
 export interface RunContext {
   run: RunRecord;

@@ -8,4 +8,5 @@
 export type { Action, Point } from './action.js';
 export type { LayoutNode, PageState } from './page-state.js';
 export type { Assertion, ElementSelector, VerificationPoint } from './point.js';
+export type { Step } from './step.js';
 export type { Verdict, VerdictStatus } from './verdict.js';
