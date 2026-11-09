@@ -40,7 +40,7 @@ const PACKAGES = {
   plan: ['contracts', 'target'],
   explore: ['contracts', 'perception', 'actions', 'plan', 'inference'],
   store: ['contracts'],
-  judge: ['contracts', 'store', 'selector'],
+  judge: ['contracts', 'store', 'selector', 'inference'],
   report: ['contracts', 'store'],
   runner: ['contracts', 'device', 'actions', 'perception', 'target', 'plan', 'explore', 'store'],
 };

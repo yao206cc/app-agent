@@ -11,7 +11,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadConfigFromEnv } from '../config/index.js';
 import type { LayoutNode, Step, Verdict, VerificationPoint } from '../contracts/index.js';
-import { judgePoint, type Observation } from '../judge/index.js';
+import { createInference } from '../inference/index.js';
+import { createVisionJudge, judgePoint, type Observation, type VisionJudge } from '../judge/index.js';
 import { logger } from '../logger/index.js';
 import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
 import { stepDirName } from '../store/index.js';
@@ -135,7 +136,11 @@ function parseLayout(raw: unknown): LayoutNode | null {
   return node;
 }
 
-async function readObservation(runDir: string, stepIndex: number): Promise<Observation> {
+async function readObservation(
+  runDir: string,
+  stepIndex: number,
+  withScreenshot: boolean,
+): Promise<Observation> {
   const dir = join(runDir, stepDirName(stepIndex));
   const screenshotPath = join(dir, 'screenshot.png');
   const layoutPath = join(dir, 'layout.json');
@@ -145,7 +150,15 @@ async function readObservation(runDir: string, stepIndex: number): Promise<Obser
   } catch {
     layout = null;
   }
-  return { stepIndex, screenshotPath, layoutPath: layout === null ? null : layoutPath, layout };
+  const observation: Observation = {
+    stepIndex,
+    screenshotPath,
+    layoutPath: layout === null ? null : layoutPath,
+    layout,
+  };
+  // 截图只在有视觉断言时读：2.4MB 一张，没必要每条定点都塞进内存
+  if (withScreenshot) observation.screenshot = await readFile(screenshotPath);
+  return observation;
 }
 
 function printVerdicts(points: ReportPoint[]): void {
@@ -179,18 +192,31 @@ async function main(): Promise<void> {
     throw new Error('points.json 里没有这些定点：' + missing.join(' / ') + '（points 与 run 不是同一次执行？）');
   }
 
+  // 视觉判卷按需构造：没有 visual 断言就不要求配 VISION_MODEL_*，也不发任何请求
+  const needsVision = points.some((point) =>
+    point.assertions.some((assertion) => assertion.kind === 'visual'),
+  );
+  const vision: VisionJudge | undefined = needsVision
+    ? createVisionJudge(createInference(config.vision, { label: 'VISION_MODEL' }))
+    : undefined;
+  if (needsVision) logger.info('视觉断言：已启用（模型 ' + (config.vision.model ?? '?') + '）');
+
   const reportPoints: ReportPoint[] = [];
   const allVerdicts: Verdict[] = [];
   for (const group of groups) {
     const point = byId.get(group.pointId);
     if (point === undefined) continue;
-    const observation = await readObservation(runDir, observeStepIndex(group, steps));
-    const verdicts = judgePoint({
-      runId: meta.runId,
-      point,
-      observation,
-      errorPatterns: config.judge.errorPatterns,
-    });
+    const needsShot = point.assertions.some((assertion) => assertion.kind === 'visual');
+    const observation = await readObservation(runDir, observeStepIndex(group, steps), needsShot);
+    const verdicts = await judgePoint(
+      {
+        runId: meta.runId,
+        point,
+        observation,
+        errorPatterns: config.judge.errorPatterns,
+      },
+      vision,
+    );
     allVerdicts.push(...verdicts);
     reportPoints.push({ pointId: group.pointId, title: group.title, priority: group.priority, verdicts });
   }
