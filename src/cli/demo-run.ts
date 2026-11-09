@@ -16,6 +16,9 @@
  *   tap:<x>,<y>     按坐标点击：给没有文案的元素兜底（如营销浮层右上角的关闭 X）
  *   scroll:top      滚回页面顶部（scroll:bottom 滚到底）：定点之间共享滚动位置，前一条滚过会影响后一条
  *
+ * 起始状态：默认先 force-stop 再 launch（冷启动），起点固定为首页；`--warm` 跳过强杀，
+ * 由调用方自己保证页面已经摆好（docs/05 §3.3.1）。
+ *
  * 为什么定点导航不吃 --goto-region：全局导航通常点底部 tab（需要 region 区分同名标题），
  * 而定点导航点的是当前页面里的按钮（如右上角「编辑」），套 bottom 会直接找不到。
  *
@@ -37,7 +40,7 @@ import { runSteps, type StepResult } from '../runner/index.js';
 import { FileStore } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
-import { readFlag, readFlags } from './args.js';
+import { hasFlag, readFlag, readFlags } from './args.js';
 
 const REGIONS = ['top', 'bottom', 'left', 'right', 'center'] as const;
 
@@ -265,7 +268,8 @@ async function main(): Promise<void> {
   await device.connect({ serial: choice.serial });
   logger.info('设备 ' + choice.serial + '（' + choice.source + ' / ' + (choice.transport ?? '?') + '）');
 
-  await openApp(device, config.app);
+  // 默认冷启动：不强杀的话 aa start 会恢复上次停留的页面，起始状态不可复现（docs/05 §3.3.1）
+  await openApp(device, config.app, { coldStart: !hasFlag(argv, 'warm') });
   logger.info('已启动 ' + config.app.bundleName);
 
   for (const step of nav.global) {

@@ -19,6 +19,7 @@ import {
   clickArgs,
   dumpLayoutArgs,
   fileRecvArgs,
+  forceStopArgs,
   keyEventArgs,
   listTargetsArgs,
   longClickArgs,
@@ -116,6 +117,14 @@ export class HdcDevice implements DevicePort {
     if (!output.includes('start ability successfully')) {
       throw new HdcError('command-failed', 'aa start 没有返回成功标志：' + bundleId, output);
     }
+  }
+
+  /**
+   * 强杀 App，用于把状态重置成「冷启动」。
+   * 真机实测（2026-11-09）：不强杀时 `aa start` 会恢复上次停留的页面（docs/10 §十一 #18）。
+   */
+  async forceStop(bundleId: string): Promise<void> {
+    await this.shell(forceStopArgs(bundleId));
   }
 
   async layout(): Promise<LayoutNode | null> {

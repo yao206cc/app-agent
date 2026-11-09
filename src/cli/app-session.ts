@@ -19,7 +19,25 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-export async function openApp(device: DevicePort, app: AppConfig['app']): Promise<void> {
+export interface OpenAppOptions {
+  /**
+   * 默认 true：先 force-stop 再 launch。
+   *
+   * 真机实测（2026-11-09）：不强杀时 `aa start` 会恢复上次停留的页面，
+   * 上一轮停在「订单填写」，下一轮第一步「点击购物车」就找不到底部 tab bar（docs/10 §十一 #18）。
+   */
+  coldStart?: boolean;
+}
+
+export async function openApp(
+  device: DevicePort,
+  app: AppConfig['app'],
+  options: OpenAppOptions = {},
+): Promise<void> {
+  if (options.coldStart !== false) {
+    await device.forceStop(app.bundleName);
+    logger.info('已强杀 ' + app.bundleName + '（冷启动，起点与上次运行无关）');
+  }
   await device.launch(app.bundleName, app.ability, app.uri);
   await sleep(SETTLE_MS);
 

@@ -11,6 +11,7 @@ import { createDevice } from '../device/registry.js';
 import { findElementCenter } from '../perception/index.js';
 import { runSteps, type Step, type StepResult } from '../runner/index.js';
 import { FileStore } from '../store/index.js';
+import { openApp } from './app-session.js';
 import { readFlag } from './args.js';
 
 const TARGET_TEXT = '我的';
@@ -19,11 +20,6 @@ const TARGET_TEXT = '我的';
  * 底部 tab 栏在任何页面都存在，所以这个选择器与起始页面无关。
  */
 const TARGET_REGION = 'bottom' as const;
-/**
- * 冷启动时系统会弹「暂无可用打开方式」，弹窗是模态的，dumpLayout 只返回弹窗节点，
- * 业务文案全部消失（实测踩过）。所以取树后先尝试点掉它，再重新取树。
- */
-const SYSTEM_DIALOG_BUTTON = '知道了';
 const SETTLE_MS = 3000;
 const TOTAL_STEPS = 4;
 
@@ -57,30 +53,12 @@ async function main(): Promise<void> {
   const origin = choice.transport === undefined ? choice.source : choice.source + ' / ' + choice.transport;
   logger.info('[1/' + TOTAL_STEPS + '] 连接设备 ' + serial + '（' + origin + '）✔');
 
-  await device.launch(config.app.bundleName, config.app.ability, config.app.uri);
-  await sleep(SETTLE_MS);
+  // 与 demo:run 同一条会话准备：先强杀再启动，顺带点掉冷启动系统弹窗（docs/05 §3.3.1）
+  await openApp(device, config.app);
   logger.info('[2/' + TOTAL_STEPS + '] 启动 ' + config.app.bundleName + ' ✔');
 
-  let layout = await device.layout();
+  const layout = await device.layout();
   if (layout === null) throw new Error('拿不到布局树，无法确定点击目标');
-
-  const dialogButton = findElementCenter(layout, { text: SYSTEM_DIALOG_BUTTON, type: 'Button' });
-  if (dialogButton !== null) {
-    await device.tap(dialogButton);
-    await sleep(SETTLE_MS);
-    logger.warn(
-      '已关闭系统弹窗「' +
-        SYSTEM_DIALOG_BUTTON +
-        '」(' +
-        dialogButton.x +
-        ',' +
-        dialogButton.y +
-        ')，重新取布局树',
-    );
-    const refreshed = await device.layout();
-    if (refreshed === null) throw new Error('关闭系统弹窗后拿不到布局树');
-    layout = refreshed;
-  }
 
   const point = findElementCenter(layout, { text: TARGET_TEXT, region: TARGET_REGION });
   if (point === null) {

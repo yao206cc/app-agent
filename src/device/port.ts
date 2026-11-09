@@ -46,6 +46,9 @@ export interface DevicePort {
   /** 启动 App。ability / uri 留空时由适配器决定默认入口 */
   launch(bundleId: string, ability?: string, uri?: string): Promise<void>;
 
+  /** 强杀 App（重置状态用；不支持时抛错，不许静默忽略） */
+  forceStop(bundleId: string): Promise<void>;
+
   /** 导出布局树（不支持时返回 null） */
   layout(): Promise<LayoutNode | null>;
 
