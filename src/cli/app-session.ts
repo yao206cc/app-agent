@@ -51,7 +51,10 @@ export async function tapByText(
   const selector: ElementSelector = { text };
   if (region !== undefined) selector.region = region;
   const point = findElementCenter(layout, selector);
-  if (point === null) throw new Error('布局树里找不到文案「' + text + '」，无法导航');
+  if (point === null) {
+    const where = region === undefined ? '' : '（区域 ' + region + '）';
+    throw new Error('布局树里找不到文案「' + text + '」' + where + '，无法导航');
+  }
 
   await device.tap(point);
   await sleep(SETTLE_MS);
