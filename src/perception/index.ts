@@ -41,16 +41,18 @@ export function createPerceiver(options: PerceiverOptions): Perceiver {
   };
 }
 
+/** 元素选择与定位在支撑模块 selector（perception 与 judge 共用一份实现）。 */
 export {
   centerOf,
   extractElements,
   findByText,
   findElementCenter,
   flatten,
+  matchSelector,
   regionOf,
   toElement,
-} from './elements.js';
-export type { Region, UiElement } from './elements.js';
+} from '../selector/index.js';
+export type { Region, UiElement } from '../selector/index.js';
 export { normalizeText, signatureOf } from './fingerprint.js';
 export { readPngSize } from './png.js';
 export type { PngSize } from './png.js';

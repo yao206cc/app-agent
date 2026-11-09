@@ -1,9 +1,12 @@
 /**
- * 元素提取与定位（docs/08 §三 阶段 2：布局树解析、元素提取）。
+ * 元素选择与定位（支撑模块，docs/04 §4.1）。
  *
- * 分工：布局树的**格式解析**在 device 适配器（各平台格式不同）；
- * 「怎么理解这棵树」在这里——扁平化、区域判定、按文案找元素。
- * 本包不许出现业务词汇（购物车 / 商品 / 订单）。
+ * 为什么单独成包：`perception` 和 `judge` 都要「按选择器在布局树里找元素」，
+ * 但 `judge` 不许依赖 `perception`（那会间接依赖 device，破 docs/04 §4.2 承重墙 2）。
+ * 所以把这套纯函数放在只依赖 contracts 的支撑模块里，两边共用同一份实现，
+ * 避免「runner 点得到、judge 判不到」这种两份实现漂移。
+ *
+ * 本包零设备依赖、零业务词汇（购物车 / 商品 / 订单）。
  */
 import type { ElementSelector, LayoutNode, Point } from '../contracts/index.js';
 
@@ -102,10 +105,12 @@ export function findByText(
 }
 
 /**
- * 按选择器找元素中心。找不到返回 null，由调用方决定是报错还是跳过。
- * 注意：返回的是「文案节点」的中心，点击命中依赖它落在可点击父节点范围内。
+ * 按选择器匹配节点，保持文档顺序。
+ *
+ * 定位（runner 点击）与判定（judge 断言）共用这一份：两边各写一份必然漂移，
+ * 出现「点得到但判不到」的假失败。
  */
-export function findElementCenter(root: LayoutNode, selector: ElementSelector): Point | null {
+export function matchSelector(root: LayoutNode, selector: ElementSelector): LayoutNode[] {
   const screen = root.bounds;
   let candidates = flatten(root);
   if (selector.type !== undefined) {
@@ -118,8 +123,15 @@ export function findElementCenter(root: LayoutNode, selector: ElementSelector): 
     const region = selector.region;
     candidates = candidates.filter((node) => regionOf(centerOf(node), screen) === region);
   }
-  const index = selector.index ?? 0;
-  const hit = candidates[index];
+  return candidates;
+}
+
+/**
+ * 按选择器找元素中心。找不到返回 null，由调用方决定是报错还是跳过。
+ * 注意：返回的是「文案节点」的中心，点击命中依赖它落在可点击父节点范围内。
+ */
+export function findElementCenter(root: LayoutNode, selector: ElementSelector): Point | null {
+  const hit = matchSelector(root, selector)[selector.index ?? 0];
   return hit === undefined ? null : centerOf(hit);
 }
 
