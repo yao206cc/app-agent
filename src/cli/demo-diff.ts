@@ -5,6 +5,7 @@
  *   npm run demo:diff -- --repo ../yhd-new                      # 工作区（含暂存区）
  *   npm run demo:diff -- --repo ../yhd-new --range HEAD~1..HEAD # 某个提交范围
  *   npm run demo:diff -- --repo ../yhd-new --staged             # 只看暂存区
+ *   npm run demo:diff -- --repo ../yhd-new --path packages/xxx  # 只取某个路径（可重复）
  *   npm run demo:diff -- --file ./data/change.patch             # 已有 patch 文件
  *
  * 退出码：0 = 产出 ≥3 条合法定点；1 = 取 diff 失败 / 无用户可见变化 / 模型输出不合法 / 定点不足 3 条。
@@ -17,7 +18,7 @@ import { createInference } from '../inference/index.js';
 import { parseDiff } from '../target/index.js';
 import type { VerificationPoint } from '../contracts/index.js';
 import { readDiff, type DiffSource } from './diff-intake.js';
-import { hasFlag, readFlag } from './args.js';
+import { hasFlag, readFlag, readFlags } from './args.js';
 
 /** 阶段 5 退出条件：≥3 条可跑定点（docs/08 §三）。 */
 const MIN_POINTS = 3;
@@ -32,8 +33,10 @@ async function readSource(argv: string[]): Promise<DiffSource> {
   const repo = resolve(readFlag(argv, 'repo') ?? process.cwd());
   const range = readFlag(argv, 'range');
   const staged = hasFlag(argv, 'staged');
-  logger.info('读取 git diff：' + repo + (range === undefined ? (staged ? '（暂存区）' : '（工作区）') : '（' + range + '）'));
-  return readDiff({ repo, range, staged });
+  const paths = readFlags(argv, 'path');
+  const scope = range === undefined ? (staged ? '（暂存区）' : '（工作区）') : '（' + range + '）';
+  logger.info('读取 git diff：' + repo + scope + (paths.length === 0 ? '' : '，路径 ' + paths.join(', ')));
+  return readDiff({ repo, range, staged, paths });
 }
 
 function readMaxChars(argv: string[]): number | undefined {
@@ -64,6 +67,36 @@ function describePoint(index: number, point: VerificationPoint): string {
   );
 }
 
+/**
+ * 从 title 里取「页面/组件」前缀（第一个分隔符之前），只用于导航提示。
+ * 取不到就退回整条 title，宁可多打印一行，也不猜错页面名。
+ */
+function pageHint(title: string): string {
+  const separators = ['-', '·', '：', ':'];
+  let cut = title.length;
+  for (const separator of separators) {
+    const index = title.indexOf(separator);
+    if (index > 0 && index < cut) cut = index;
+  }
+  const hint = title.slice(0, cut).trim();
+  return hint === '' ? title : hint;
+}
+
+/** diff 定点不知道「怎么走到那个页面」，按 title 前缀分组提示，减少人工试错。 */
+function logNavigationHints(points: VerificationPoint[]): void {
+  const pages = new Map<string, string[]>();
+  for (const point of points) {
+    const page = pageHint(point.title);
+    const ids = pages.get(page) ?? [];
+    ids.push(point.id);
+    pages.set(page, ids);
+  }
+  logger.info('导航提示：以下定点需要先到对应页面，用 --goto <pointId>=<文案> 逐条导航');
+  for (const [page, ids] of pages) {
+    logger.info('  需要先到：' + page + '（' + ids.join(' / ') + '）');
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const config = loadConfigFromEnv();
@@ -79,6 +112,7 @@ async function main(): Promise<void> {
 
   logger.info('定点：' + points.length + ' 条（来源 ' + source.ref + '）');
   points.forEach((point, index) => logger.info(describePoint(index, point)));
+  logNavigationHints(points);
 
   const dir = join(config.run.runsDir, 'diff-' + Date.now());
   await mkdir(dir, { recursive: true });
