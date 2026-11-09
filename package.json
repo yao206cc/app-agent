@@ -10,6 +10,7 @@
     "demo:perception": "tsx src/cli/demo-perception.ts",
     "demo:prd": "tsx src/cli/demo-prd.ts",
     "demo:run": "tsx src/cli/demo-run.ts",
+    "demo:judge": "tsx src/cli/demo-judge.ts",
     "build": "tsc",
     "lint": "eslint src/",
     "format": "prettier --write src/",

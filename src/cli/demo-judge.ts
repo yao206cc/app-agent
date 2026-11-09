@@ -1,0 +1,220 @@
+/**
+ * 阶段 4 演示入口：读证据 → 判定 → 出报告（docs/08 §三）。
+ *
+ * 用法：
+ *   npm run demo:judge -- --points data/runs/prd-xxx/points.json --run data/runs/run-xxx
+ *
+ * 不需要设备：只读运行目录里的截图与布局树，所以结论可重放、可复核。
+ * 退出码：0 = 全部定点 pass；1 = 有 fail / blocked / uncertain，或输入不合法。
+ */
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { loadConfigFromEnv } from '../config/index.js';
+import type { LayoutNode, Step, Verdict, VerificationPoint } from '../contracts/index.js';
+import { judgePoint, type Observation } from '../judge/index.js';
+import { logger } from '../logger/index.js';
+import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
+import { stepDirName } from '../store/index.js';
+import { parsePoints } from '../target/index.js';
+import { readFlag } from './args.js';
+
+interface PointGroup {
+  pointId: string;
+  title: string;
+  priority: 'P0' | 'P1' | 'P2';
+  stepIndexes: number[];
+}
+
+interface RunMeta {
+  runId: string;
+  device: string;
+  bundleName: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function readJson(path: string): Promise<unknown> {
+  const raw = await readFile(path, 'utf8');
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(path + ' 不是合法 JSON：' + reason);
+  }
+}
+
+function parseGroups(raw: unknown): PointGroup[] {
+  if (!isRecord(raw) || !Array.isArray(raw.groups)) throw new Error('plan.json 缺少 groups');
+  return raw.groups.map((item, index) => {
+    if (!isRecord(item)) throw new Error('plan.json groups[' + index + '] 不是对象');
+    const { pointId, title, priority, stepIndexes } = item;
+    if (typeof pointId !== 'string' || typeof title !== 'string') {
+      throw new Error('plan.json groups[' + index + '] 缺少 pointId / title');
+    }
+    if (priority !== 'P0' && priority !== 'P1' && priority !== 'P2') {
+      throw new Error('plan.json groups[' + index + '] 的 priority 非法');
+    }
+    if (!Array.isArray(stepIndexes) || !stepIndexes.every((n) => typeof n === 'number')) {
+      throw new Error('plan.json groups[' + index + '] 的 stepIndexes 非法');
+    }
+    return { pointId, title, priority, stepIndexes };
+  });
+}
+
+function parseSteps(raw: unknown): Step[] {
+  if (!isRecord(raw) || !Array.isArray(raw.steps)) throw new Error('plan.json 缺少 steps');
+  return raw.steps.map((item, index) => {
+    if (!isRecord(item)) throw new Error('plan.json steps[' + index + '] 不是对象');
+    const { index: stepIndex, intent, phase } = item;
+    if (typeof stepIndex !== 'number' || typeof intent !== 'string') {
+      throw new Error('plan.json steps[' + index + '] 缺少 index / intent');
+    }
+    const step: Step = { index: stepIndex, intent };
+    if (phase === 'precondition' || phase === 'action' || phase === 'observe') step.phase = phase;
+    return step;
+  });
+}
+
+function parseRunMeta(raw: unknown): RunMeta {
+  if (!isRecord(raw)) throw new Error('run.json 不是对象');
+  const { runId, device, bundleName, startedAt, finishedAt } = raw;
+  if (typeof runId !== 'string' || typeof device !== 'string' || typeof bundleName !== 'string') {
+    throw new Error('run.json 缺少 runId / device / bundleName');
+  }
+  if (typeof startedAt !== 'string') throw new Error('run.json 缺少 startedAt');
+  const meta: RunMeta = { runId, device, bundleName, startedAt };
+  if (typeof finishedAt === 'string') meta.finishedAt = finishedAt;
+  return meta;
+}
+
+/** 只取 phase='observe' 的那一步：断言判的是动作之后的页面，不是动作之前。 */
+function observeStepIndex(group: PointGroup, steps: Step[]): number {
+  const byIndex = new Map(steps.map((step) => [step.index, step]));
+  const hit = group.stepIndexes.find((index) => byIndex.get(index)?.phase === 'observe');
+  if (hit === undefined) {
+    throw new Error('定点 ' + group.pointId + ' 没有 observe 步：计划里缺少取证步，无法判定');
+  }
+  return hit;
+}
+
+/**
+ * 布局树结构校验。
+ *
+ * 证据是磁盘上的 JSON，可能是旧版本写的、也可能被截断；
+ * 直接当 LayoutNode 用等于相信脏数据，所以逐层校验后再交给 judge。
+ */
+function parseLayout(raw: unknown): LayoutNode | null {
+  if (!isRecord(raw)) return null;
+  const bounds = raw.bounds;
+  if (!isRecord(bounds)) return null;
+  const { left, top, right, bottom } = bounds;
+  if (
+    typeof left !== 'number' ||
+    typeof top !== 'number' ||
+    typeof right !== 'number' ||
+    typeof bottom !== 'number'
+  ) {
+    return null;
+  }
+  const childrenRaw = raw.children;
+  const children: LayoutNode[] = [];
+  if (Array.isArray(childrenRaw)) {
+    for (const child of childrenRaw) {
+      const parsed = parseLayout(child);
+      if (parsed === null) return null;
+      children.push(parsed);
+    }
+  }
+  const node: LayoutNode = { bounds: { left, top, right, bottom }, clickable: raw.clickable === true, children };
+  if (typeof raw.text === 'string') node.text = raw.text;
+  if (typeof raw.type === 'string') node.type = raw.type;
+  return node;
+}
+
+async function readObservation(runDir: string, stepIndex: number): Promise<Observation> {
+  const dir = join(runDir, stepDirName(stepIndex));
+  const screenshotPath = join(dir, 'screenshot.png');
+  const layoutPath = join(dir, 'layout.json');
+  let layout: LayoutNode | null = null;
+  try {
+    layout = parseLayout(await readJson(layoutPath));
+  } catch {
+    layout = null;
+  }
+  return { stepIndex, screenshotPath, layoutPath: layout === null ? null : layoutPath, layout };
+}
+
+function printVerdicts(points: ReportPoint[]): void {
+  for (const point of points) {
+    const status = summarize(point.verdicts);
+    logger.info('[' + point.priority + '] ' + point.pointId + ' → ' + status);
+    for (const verdict of point.verdicts) {
+      logger.info('    ' + verdict.assertionId + ' ' + verdict.status + '：' + verdict.reason);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const pointsPath = readFlag(argv, 'points');
+  const runDir = readFlag(argv, 'run');
+  if (pointsPath === undefined || runDir === undefined) {
+    throw new Error('用法：npm run demo:judge -- --points <points.json> --run <data/runs/run-xxx>');
+  }
+
+  const config = loadConfigFromEnv();
+  const points: VerificationPoint[] = parsePoints(await readJson(pointsPath));
+  const planRaw = await readJson(join(runDir, 'plan.json'));
+  const groups = parseGroups(planRaw);
+  const steps = parseSteps(planRaw);
+  const meta = parseRunMeta(await readJson(join(runDir, 'run.json')));
+
+  const byId = new Map(points.map((point) => [point.id, point]));
+  const missing = groups.filter((group) => !byId.has(group.pointId)).map((group) => group.pointId);
+  if (missing.length > 0) {
+    throw new Error('points.json 里没有这些定点：' + missing.join(' / ') + '（points 与 run 不是同一次执行？）');
+  }
+
+  const reportPoints: ReportPoint[] = [];
+  const allVerdicts: Verdict[] = [];
+  for (const group of groups) {
+    const point = byId.get(group.pointId);
+    if (point === undefined) continue;
+    const observation = await readObservation(runDir, observeStepIndex(group, steps));
+    const verdicts = judgePoint({
+      runId: meta.runId,
+      point,
+      observation,
+      errorPatterns: config.judge.errorPatterns,
+    });
+    allVerdicts.push(...verdicts);
+    reportPoints.push({ pointId: group.pointId, title: group.title, priority: group.priority, verdicts });
+  }
+
+  await writeFile(join(runDir, 'verdicts.json'), JSON.stringify(allVerdicts, null, 2), 'utf8');
+  const markdown = renderMarkdown({
+    runId: meta.runId,
+    device: meta.device,
+    bundleName: meta.bundleName,
+    startedAt: meta.startedAt,
+    ...(meta.finishedAt === undefined ? {} : { finishedAt: meta.finishedAt }),
+    points: reportPoints,
+  });
+  await writeFile(join(runDir, 'report.md'), markdown, 'utf8');
+
+  printVerdicts(reportPoints);
+  const failed = reportPoints.filter((point) => summarize(point.verdicts) !== 'pass').length;
+  logger.info('报告：' + join(runDir, 'report.md'));
+  logger.info('结论：' + (reportPoints.length - failed) + ' 通过 / ' + failed + ' 未通过（共 ' + reportPoints.length + ' 条）');
+  if (failed > 0) process.exitCode = 1;
+}
+
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  logger.error(message);
+  process.exitCode = 1;
+});
