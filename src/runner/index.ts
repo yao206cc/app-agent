@@ -62,6 +62,19 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
+/**
+ * 取布局树，取空就等一拍再试一次。
+ *
+ * 设备忙或页面正在切换时 `dumpLayout` 会返回空；一次失败就落盘等于把设备抖动
+ * 判成「页面没渲染出来」（judge 会判 blocked）。重试一次成本很低，且不伪造结论。
+ */
+async function captureLayout(device: DevicePort): Promise<LayoutNode | null> {
+  const first = await device.layout();
+  if (first !== null) return first;
+  await sleep(SETTLE_MS);
+  return device.layout();
+}
+
 function screenBounds(layout: LayoutNode | null): LayoutNode['bounds'] {
   if (layout === null) throw new Error('拿不到布局树：无法把 selector 解析成坐标（不猜坐标）');
   return layout.bounds;
@@ -133,7 +146,7 @@ export async function runSteps(
         await performAction(ctx.device, step.action);
       }
       const screenshot = await ctx.device.screenshot();
-      const layout = await ctx.device.layout();
+      const layout = await captureLayout(ctx.device);
       const artifacts = await ctx.store.saveStep(ctx.run, {
         index: step.index,
         intent: step.intent,
