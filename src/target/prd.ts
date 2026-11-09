@@ -6,7 +6,7 @@
  * 模型输出一律当脏数据：过 parsePoints 校验，source.ref 由我们统一写死。
  */
 import type { VerificationPoint } from '../contracts/index.js';
-import type { ChatMessage, InferenceClient } from '../inference/index.js';
+import { stripCodeFence, type ChatMessage, type InferenceClient } from '../inference/index.js';
 import { parsePoints } from './schema.js';
 
 export interface ParsePrdOptions {
@@ -54,16 +54,6 @@ const SYSTEM_PROMPT = [
   '8. selector 默认只写 text。只有同名元素确实需要区分时（例如底部 tab 与页面标题同名）才加 region；不确定就不要写，写错 region 会直接定位失败。',
   '9. 断言只匹配当前屏幕（视口）里的元素：购物车、订单、列表这类长页面，目标可能在首屏之外时，先在 action 里加一次 {"type":"scroll","direction":"down","distanceRatio":0.5} 再断言；页面标题、第一屏的分组标题不要加 scroll。',
 ].join('\n');
-
-/** 模型爱套 ```json 围栏：剥掉，剥不掉就原样返回交给 JSON.parse 报错。 */
-export function stripCodeFence(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('```')) return trimmed;
-  const firstBreak = trimmed.indexOf('\n');
-  const lastFence = trimmed.lastIndexOf('```');
-  if (firstBreak === -1 || lastFence <= firstBreak) return trimmed;
-  return trimmed.slice(firstBreak + 1, lastFence).trim();
-}
 
 /**
  * 把 PRD 正文解析成定点。

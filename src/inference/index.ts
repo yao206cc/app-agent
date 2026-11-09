@@ -10,15 +10,27 @@ import type { ModelConfig } from '../config/index.js';
 import { logger } from '../logger/index.js';
 
 /** 一条对话消息。只保留三家兼容接口都支持的三种角色。 */
+/**
+ * 多模态内容片段。
+ *
+ * 只有 `user` 消息允许数组：`system` / `assistant` 在 OpenAI 兼容协议里只收纯文本，
+ * 传数组会被服务端拒绝，所以在 `toSdkMessage` 里直接报错，不静默降级。
+ */
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: Buffer };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ContentPart[];
 }
 
 export interface CompleteOptions {
   /** 默认 0：定点解析要可复现，不允许发散 */
   temperature?: number;
   maxTokens?: number;
+  /** 单次调用超时；不给就用 SDK 默认（视觉判卷要设，避免一条断言拖死整轮） */
+  timeoutMs?: number;
 }
 
 export interface InferenceClient {
@@ -36,8 +48,36 @@ export class InferenceConfigError extends Error {
 const DEFAULT_TEMPERATURE = 0;
 const DEFAULT_MAX_TOKENS = 4096;
 
+/** 默认按推理模型报错：PRD 解析是最早接入的调用方。 */
+const DEFAULT_LABEL = 'REASONING_MODEL';
+
+export interface CreateInferenceOptions {
+  /** 配置前缀，只用于报错信息（VISION_MODEL / REASONING_MODEL），不影响调用 */
+  label?: string;
+}
+
 /** 把本包的窄类型翻成 SDK 的联合类型：逐分支构造，不用 as 断言。 */
+function toSdkPart(part: ContentPart): OpenAI.Chat.ChatCompletionContentPart {
+  switch (part.type) {
+    case 'text':
+      return { type: 'text', text: part.text };
+    case 'image':
+      return {
+        type: 'image_url',
+        image_url: { url: 'data:' + part.mimeType + ';base64,' + part.data.toString('base64') },
+      };
+  }
+}
+
 function toSdkMessage(message: ChatMessage): OpenAI.Chat.ChatCompletionMessageParam {
+  if (typeof message.content !== 'string') {
+    if (message.role !== 'user') {
+      throw new Error(
+        message.role + ' 消息只支持纯文本：图片只能放在 user 消息里（OpenAI 兼容协议限制）',
+      );
+    }
+    return { role: 'user', content: message.content.map(toSdkPart) };
+  }
   switch (message.role) {
     case 'system':
       return { role: 'system', content: message.content };
@@ -52,11 +92,21 @@ function toSdkMessage(message: ChatMessage): OpenAI.Chat.ChatCompletionMessagePa
  * 按已校验的配置造一个客户端。
  * 三个键缺一立刻抛错（AGENTS.md §3.5：不许跑到一半才炸）。
  */
-export function createInference(config: ModelConfig): InferenceClient {
+export function createInference(
+  config: ModelConfig,
+  options: CreateInferenceOptions = {},
+): InferenceClient {
+  const label = options.label ?? DEFAULT_LABEL;
   const { baseUrl, model, apiKey } = config;
   if (baseUrl === undefined || model === undefined || apiKey === undefined) {
     throw new InferenceConfigError(
-      '模型配置不全：请在 .env 里同时配置 REASONING_MODEL_BASE_URL / REASONING_MODEL_NAME / REASONING_MODEL_API_KEY（参考 .env.example）',
+      '模型配置不全：请在 .env 里同时配置 ' +
+        label +
+        '_BASE_URL / ' +
+        label +
+        '_NAME / ' +
+        label +
+        '_API_KEY（参考 .env.example）',
     );
   }
 
@@ -67,12 +117,16 @@ export function createInference(config: ModelConfig): InferenceClient {
       if (messages.length === 0) {
         throw new Error('messages 为空：至少给一条 system 或 user 消息');
       }
-      const response = await client.chat.completions.create({
-        model,
-        messages: messages.map(toSdkMessage),
-        temperature: options?.temperature ?? DEFAULT_TEMPERATURE,
-        max_tokens: options?.maxTokens ?? DEFAULT_MAX_TOKENS,
-      });
+      const timeoutMs = options?.timeoutMs;
+      const response = await client.chat.completions.create(
+        {
+          model,
+          messages: messages.map(toSdkMessage),
+          temperature: options?.temperature ?? DEFAULT_TEMPERATURE,
+          max_tokens: options?.maxTokens ?? DEFAULT_MAX_TOKENS,
+        },
+        timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) },
+      );
       const content = response.choices[0]?.message?.content;
       if (typeof content !== 'string' || content.trim() === '') {
         throw new Error('模型返回空内容：不返回空串，避免下游把空当合法（model=' + model + '）');
@@ -81,4 +135,17 @@ export function createInference(config: ModelConfig): InferenceClient {
       return content;
     },
   };
+}
+
+/**
+ * 模型爱套 ```json 围栏：剥掉，剥不掉就原样返回交给 JSON.parse 报错。
+ * 放在 inference 是因为 target 与 judge 都要解析模型 JSON，两份实现必然漂移。
+ */
+export function stripCodeFence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('```')) return trimmed;
+  const firstBreak = trimmed.indexOf('\n');
+  const lastFence = trimmed.lastIndexOf('```');
+  if (firstBreak === -1 || lastFence <= firstBreak) return trimmed;
+  return trimmed.slice(firstBreak + 1, lastFence).trim();
 }
