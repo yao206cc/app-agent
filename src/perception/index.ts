@@ -47,12 +47,14 @@ export {
   extractElements,
   findByText,
   findElementCenter,
+  findBlockingOverlay,
+  findDismissTarget,
   flatten,
   matchSelector,
   regionOf,
   toElement,
 } from '../selector/index.js';
-export type { Region, UiElement } from '../selector/index.js';
+export type { DismissTarget, Overlay, OverlayHit, Region, UiElement } from '../selector/index.js';
 export { normalizeText, signatureOf } from './fingerprint.js';
 export { readPngSize } from './png.js';
 export type { PngSize } from './png.js';

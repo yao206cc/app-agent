@@ -140,6 +140,7 @@ async function readObservation(
   runDir: string,
   stepIndex: number,
   withScreenshot: boolean,
+  unstable: boolean,
 ): Promise<Observation> {
   const dir = join(runDir, stepDirName(stepIndex));
   const screenshotPath = join(dir, 'screenshot.png');
@@ -156,9 +157,22 @@ async function readObservation(
     layoutPath: layout === null ? null : layoutPath,
     layout,
   };
+  // 取证期间页面仍在变化：把 runner 的结论带进 judge，否则重放时会把不自洽的证据当稳定证据判
+  if (unstable) observation.unstable = true;
   // 截图只在有视觉断言时读：2.4MB 一张，没必要每条定点都塞进内存
   if (withScreenshot) observation.screenshot = await readFile(screenshotPath);
   return observation;
+}
+
+/** run.json 里 runner 标记为 unstable 的步号集合（老 run 没有该字段 = 空集）。 */
+function parseUnstableSteps(raw: unknown): Set<number> {
+  const unstable = new Set<number>();
+  if (!isRecord(raw) || !Array.isArray(raw.steps)) return unstable;
+  for (const item of raw.steps) {
+    if (!isRecord(item)) continue;
+    if (typeof item.index === 'number' && item.unstable === true) unstable.add(item.index);
+  }
+  return unstable;
 }
 
 function printVerdicts(points: ReportPoint[]): void {
@@ -184,7 +198,9 @@ async function main(): Promise<void> {
   const planRaw = await readJson(join(runDir, 'plan.json'));
   const groups = parseGroups(planRaw);
   const steps = parseSteps(planRaw);
-  const meta = parseRunMeta(await readJson(join(runDir, 'run.json')));
+  const runRaw = await readJson(join(runDir, 'run.json'));
+  const meta = parseRunMeta(runRaw);
+  const unstableSteps = parseUnstableSteps(runRaw);
 
   const byId = new Map(points.map((point) => [point.id, point]));
   const missing = groups.filter((group) => !byId.has(group.pointId)).map((group) => group.pointId);
@@ -207,7 +223,8 @@ async function main(): Promise<void> {
     const point = byId.get(group.pointId);
     if (point === undefined) continue;
     const needsShot = point.assertions.some((assertion) => assertion.kind === 'visual');
-    const observation = await readObservation(runDir, observeStepIndex(group, steps), needsShot);
+    const stepIndex = observeStepIndex(group, steps);
+    const observation = await readObservation(runDir, stepIndex, needsShot, unstableSteps.has(stepIndex));
     const verdicts = await judgePoint(
       {
         runId: meta.runId,

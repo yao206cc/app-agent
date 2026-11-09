@@ -24,6 +24,8 @@ export interface AppConfig {
   joyspace: { cmd: string };
   /** 判定用：页面上出现这些文案就认为「页面没渲染出来」，判 blocked 而不是 fail */
   judge: { errorPatterns: string[] };
+  /** 取证前关浮层用的关闭文案（docs/05 §3.3.2）；空 = 只靠右上角按钮与点外部兜底 */
+  overlay: { dismissTexts: string[] };
   run: { runsDir: string };
 }
 
@@ -102,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     reasoning: readModel(env, 'REASONING_MODEL'),
     joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
     judge: { errorPatterns: readList(env, 'PAGE_ERROR_PATTERNS') },
+    overlay: { dismissTexts: readList(env, 'DISMISS_TEXTS') },
     run: { runsDir: DEFAULT_RUNS_DIR },
   };
 }

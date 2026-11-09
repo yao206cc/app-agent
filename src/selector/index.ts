@@ -135,3 +135,194 @@ export function findElementCenter(root: LayoutNode, selector: ElementSelector): 
   return hit === undefined ? null : centerOf(hit);
 }
 
+/* ------------------------------------------------------------------ *
+ * 浮层识别与关闭（docs/05 §3.3.2）
+ *
+ * 为什么放在 selector：这是纯布局树判断，runner 要用、judge 以后也可能要用，
+ * 放进 runner 会让「怎么找浮层」和「怎么执行」缠在一起。
+ * 阈值全是技术默认值（与业务无关），业务相关的关闭文案走 .env 的 DISMISS_TEXTS。
+ * ------------------------------------------------------------------ */
+
+/** 底部弹层：面积够大、贴底、上边界在屏幕下半部分。 */
+const OVERLAY_MIN_AREA_RATIO = 0.25;
+const OVERLAY_BOTTOM_TOP_RATIO = 0.4;
+const OVERLAY_BOTTOM_EDGE_RATIO = 0.95;
+/** 居中 dialog：够宽、不占满屏、垂直居中、四边不贴边，且同层有全屏遮罩。 */
+const DIALOG_MIN_WIDTH_RATIO = 0.5;
+const DIALOG_MIN_AREA_RATIO = 0.1;
+const DIALOG_MAX_AREA_RATIO = 0.5;
+const DIALOG_CENTER_TOLERANCE_RATIO = 0.15;
+const DIALOG_EDGE_MARGIN_RATIO = 0.1;
+const MASK_AREA_RATIO = 0.95;
+/** 关闭按钮：无文案、小尺寸、落在浮层右上角邻域。 */
+const CLOSE_MAX_SIZE = 120;
+const CLOSE_RIGHT_NEAR = 200;
+const CLOSE_RIGHT_BACK = 60;
+const CLOSE_TOP_NEAR = 220;
+const CLOSE_TOP_BACK = 20;
+/** 点浮层外兜底：从浮层上边界往上这么多像素。 */
+const CLOSE_OUTSIDE_GAP = 60;
+/** 报错与保护判定只取前几条文案，避免把整页文字塞进日志。 */
+const OVERLAY_TEXT_LIMIT = 5;
+
+export interface Overlay {
+  node: LayoutNode;
+  /** 浮层内部文案（前几条），用于「是不是被测对象」判定与报错 */
+  texts: string[];
+}
+
+export interface DismissTarget {
+  point: Point;
+  /** 人话依据，写进证据 notes */
+  reason: string;
+}
+
+export interface OverlayHit {
+  overlay: Overlay;
+  /** null = 识别到遮挡但找不到关闭方式（调用方必须报错，不许带着遮挡取证） */
+  target: DismissTarget | null;
+}
+
+function areaOf(node: LayoutNode): number {
+  const width = Math.max(0, node.bounds.right - node.bounds.left);
+  const height = Math.max(0, node.bounds.bottom - node.bounds.top);
+  return width * height;
+}
+
+function textOf(node: LayoutNode): string {
+  return node.text?.trim() ?? '';
+}
+
+function textsOf(node: LayoutNode): string[] {
+  const texts: string[] = [];
+  for (const item of flatten(node)) {
+    const text = textOf(item);
+    if (text !== '' && texts.length < OVERLAY_TEXT_LIMIT) texts.push(text);
+  }
+  return texts;
+}
+
+function isMask(node: LayoutNode, screenArea: number): boolean {
+  return textOf(node) === '' && areaOf(node) >= screenArea * MASK_AREA_RATIO;
+}
+
+function isBottomSheet(node: LayoutNode, screen: LayoutNode['bounds'], screenArea: number): boolean {
+  const height = screen.bottom - screen.top;
+  return (
+    node.clickable &&
+    textOf(node) === '' &&
+    areaOf(node) >= screenArea * OVERLAY_MIN_AREA_RATIO &&
+    node.bounds.bottom >= screen.top + height * OVERLAY_BOTTOM_EDGE_RATIO &&
+    node.bounds.top >= screen.top + height * OVERLAY_BOTTOM_TOP_RATIO
+  );
+}
+
+function isCenteredDialog(node: LayoutNode, screen: LayoutNode['bounds'], screenArea: number): boolean {
+  const width = node.bounds.right - node.bounds.left;
+  const screenWidth = screen.right - screen.left;
+  const screenHeight = screen.bottom - screen.top;
+  const area = areaOf(node);
+  const centerY = (node.bounds.top + node.bounds.bottom) / 2;
+  const screenCenterY = (screen.top + screen.bottom) / 2;
+  return (
+    width >= screenWidth * DIALOG_MIN_WIDTH_RATIO &&
+    area >= screenArea * DIALOG_MIN_AREA_RATIO &&
+    area <= screenArea * DIALOG_MAX_AREA_RATIO &&
+    Math.abs(centerY - screenCenterY) <= screenHeight * DIALOG_CENTER_TOLERANCE_RATIO &&
+    node.bounds.top >= screen.top + screenHeight * DIALOG_EDGE_MARGIN_RATIO &&
+    node.bounds.bottom <= screen.bottom - screenHeight * DIALOG_EDGE_MARGIN_RATIO &&
+    textsOf(node).length > 0
+  );
+}
+
+function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/**
+ * 找关闭方式：文案 → 右上角无文案小按钮 → 点浮层外。
+ * 找不到返回 null，由调用方决定报错。
+ */
+export function findDismissTarget(
+  root: LayoutNode,
+  overlay: Overlay,
+  dismissTexts: string[],
+): DismissTarget | null {
+  const inside = flatten(overlay.node);
+  for (const text of dismissTexts) {
+    const exact = inside.find((node) => textOf(node) === text);
+    if (exact !== undefined) return { point: centerOf(exact), reason: '关闭文案「' + text + '」' };
+  }
+  for (const text of dismissTexts) {
+    const partial = inside.find((node) => textOf(node).includes(text));
+    if (partial !== undefined) return { point: centerOf(partial), reason: '关闭文案「' + text + '」' };
+  }
+
+  const bounds = overlay.node.bounds;
+  const corner: Point = { x: bounds.right, y: bounds.top };
+  const closeButtons = flatten(root).filter((node) => {
+    if (!node.clickable || textOf(node) !== '') return false;
+    const width = node.bounds.right - node.bounds.left;
+    const height = node.bounds.bottom - node.bounds.top;
+    if (width > CLOSE_MAX_SIZE || height > CLOSE_MAX_SIZE) return false;
+    return (
+      node.bounds.right >= bounds.right - CLOSE_RIGHT_BACK &&
+      node.bounds.right <= bounds.right + CLOSE_RIGHT_NEAR &&
+      node.bounds.top >= bounds.top - CLOSE_TOP_BACK &&
+      node.bounds.top <= bounds.top + CLOSE_TOP_NEAR
+    );
+  });
+  if (closeButtons.length > 0) {
+    const nearest = closeButtons.reduce((best, node) =>
+      distance(centerOf(node), corner) < distance(centerOf(best), corner) ? node : best,
+    );
+    return { point: centerOf(nearest), reason: '浮层右上角关闭按钮' };
+  }
+
+  const outsideY = bounds.top - CLOSE_OUTSIDE_GAP;
+  if (outsideY > root.bounds.top) {
+    return {
+      point: { x: Math.round((bounds.left + bounds.right) / 2), y: outsideY },
+      reason: '点击浮层外区域',
+    };
+  }
+  return null;
+}
+
+/**
+ * 找当前页面上的遮挡层。
+ *
+ * 底部弹层是**高置信**规则（2026-11-09 真机实测命中），识别到就返回，哪怕找不到关闭方式；
+ * 居中 dialog 是**低置信**规则，只有确实找到关闭方式才当浮层，避免把普通内容容器误判成弹窗。
+ */
+export function findBlockingOverlay(root: LayoutNode, dismissTexts: string[]): OverlayHit | null {
+  const screen = root.bounds;
+  const screenArea = areaOf(root);
+  let best: OverlayHit | null = null;
+  let bestArea = Number.POSITIVE_INFINITY;
+
+  const visit = (parent: LayoutNode): void => {
+    const hasMask = parent.children.some((child) => isMask(child, screenArea));
+    for (const node of parent.children) {
+      const area = areaOf(node);
+      if (area < bestArea) {
+        const overlay: Overlay = { node, texts: textsOf(node) };
+        if (isBottomSheet(node, screen, screenArea)) {
+          best = { overlay, target: findDismissTarget(root, overlay, dismissTexts) };
+          bestArea = area;
+        } else if (hasMask && isCenteredDialog(node, screen, screenArea)) {
+          const target = findDismissTarget(root, overlay, dismissTexts);
+          if (target !== null) {
+            best = { overlay, target };
+            bestArea = area;
+          }
+        }
+      }
+      visit(node);
+    }
+  };
+  visit(root);
+
+  return best;
+}
+

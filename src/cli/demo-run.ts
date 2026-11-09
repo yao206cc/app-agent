@@ -27,7 +27,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadConfigFromEnv } from '../config/index.js';
-import type { ElementSelector, Point, Step } from '../contracts/index.js';
+import type { ElementSelector, Point, Step, VerificationPoint } from '../contracts/index.js';
 import { discoverDevices, selectDevice } from '../device/discovery.js';
 import type { DevicePort } from '../device/port.js';
 import { createDevice } from '../device/registry.js';
@@ -191,6 +191,29 @@ function readNavigation(argv: string[]): Navigation {
   return { global, byPoint };
 }
 
+/**
+ * 断言里出现的文案。
+ *
+ * 浮层含这些文案时说明浮层就是被测对象（例如「验证弹层里有没有这句话」），
+ * 这时候关掉浮层等于把题目删了（docs/05 §3.3.2 保护规则）。
+ */
+function assertionTexts(point: VerificationPoint | undefined): string[] {
+  if (point === undefined) return [];
+  const texts: string[] = [];
+  for (const assertion of point.assertions) {
+    switch (assertion.kind) {
+      case 'element-exists':
+      case 'text-equals':
+      case 'text-contains':
+        if (assertion.selector.text !== undefined) texts.push(assertion.selector.text);
+        break;
+      default:
+        break;
+    }
+  }
+  return texts;
+}
+
 async function readPoints(path: string): Promise<unknown> {
   const raw = await readFile(path, 'utf8');
   try {
@@ -224,6 +247,7 @@ async function main(): Promise<void> {
     }
   }
   const stepByIndex = new Map(plan.steps.map((step) => [step.index, step]));
+  const pointById = new Map(points.map((point) => [point.id, point]));
 
   const device = createDevice('hdc', {
     hdcPath: config.hdc.path,
@@ -284,8 +308,13 @@ async function main(): Promise<void> {
               '[' + stepResult.index + '/' + plan.steps.length + '] ' + stepResult.intent + ' → ' + path + ' ' + mark,
             );
             if (!stepResult.ok) logger.error('步骤失败：' + (stepResult.error ?? '未知错误'));
+            for (const note of stepResult.notes ?? []) logger.info('    ' + note);
           },
           finishRun: false,
+          overlay: {
+            dismissTexts: config.overlay.dismissTexts,
+            keepTexts: assertionTexts(pointById.get(group.pointId)),
+          },
         },
       );
       for (const stepResult of result.steps) {

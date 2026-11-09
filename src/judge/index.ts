@@ -16,6 +16,8 @@ export interface Observation {
   layout: LayoutNode | null;
   /** 截图字节：只有 visual 断言要用；不给则 visual 判 uncertain（不猜） */
   screenshot?: Buffer;
+  /** 取证期间页面仍在变化：证据不自洽，整条定点判 blocked（docs/05 §3.3.2） */
+  unstable?: boolean;
 }
 
 export interface JudgeInput {
@@ -135,6 +137,9 @@ function pageTexts(layout: LayoutNode): string[] {
  */
 function brokenPageReason(observation: Observation, errorPatterns: string[]): string | null {
   if (observation.layout === null) return '拿不到布局树：没有任何可判的证据（不伪造结论）';
+  if (observation.unstable === true) {
+    return '取证期间页面仍在变化（布局树签名不一致）：证据不自洽，不判 pass/fail';
+  }
   const texts = pageTexts(observation.layout);
   const hit = errorPatterns.find((pattern) => texts.some((text) => text.includes(pattern)));
   if (hit !== undefined) return '页面疑似未渲染：命中错误页特征「' + hit + '」';

@@ -14,6 +14,10 @@ export interface StepArtifacts {
   screenshotPath: string;
   layoutPath: string | null;
   capturedAt: string;
+  /** 取证过程中做的事（如「关闭浮层：…」），人眼复核时能知道画面被动过 */
+  notes?: string[];
+  /** 取证期间页面仍在变化：证据不自洽，judge 判 blocked（docs/05 §3.3.2） */
+  unstable?: boolean;
 }
 
 export interface RunRecord {
@@ -36,6 +40,8 @@ export interface SaveStepInput {
   intent: string;
   screenshot: Buffer;
   layout: LayoutNode | null;
+  notes?: string[];
+  unstable?: boolean;
 }
 
 function pad(value: number, width: number): string {
@@ -95,6 +101,8 @@ export class FileStore {
       layoutPath,
       capturedAt: new Date().toISOString(),
     };
+    if (input.notes !== undefined && input.notes.length > 0) artifacts.notes = input.notes;
+    if (input.unstable === true) artifacts.unstable = true;
     run.steps.push(artifacts);
     await this.writeRun(run);
     return artifacts;
