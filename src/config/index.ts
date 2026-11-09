@@ -22,6 +22,8 @@ export interface AppConfig {
   reasoning: ModelConfig;
   /** 读 JoySpace 的外部命令前缀，鉴权由它负责（docs/09 Q10） */
   joyspace: { cmd: string };
+  /** 判定用：页面上出现这些文案就认为「页面没渲染出来」，判 blocked 而不是 fail */
+  judge: { errorPatterns: string[] };
   run: { runsDir: string };
 }
 
@@ -63,6 +65,16 @@ function readModel(env: NodeJS.ProcessEnv, prefix: string): ModelConfig {
   return count === 3 ? { baseUrl, model, apiKey } : {};
 }
 
+/** 逗号分隔的列表；空项丢掉，全空返回空数组。 */
+function readList(env: NodeJS.ProcessEnv, key: string): string[] {
+  const raw = readOptional(env, key);
+  if (raw === undefined) return [];
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
 /**
  * 纯函数：只吃 env，不读全局状态，便于单测与重放。
  * 缺必填项立刻抛错，不允许跑到一半才炸（AGENTS.md §3.5）。
@@ -89,6 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     vision: readModel(env, 'VISION_MODEL'),
     reasoning: readModel(env, 'REASONING_MODEL'),
     joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
+    judge: { errorPatterns: readList(env, 'PAGE_ERROR_PATTERNS') },
     run: { runsDir: DEFAULT_RUNS_DIR },
   };
 }
