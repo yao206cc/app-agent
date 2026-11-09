@@ -51,11 +51,12 @@ const SYSTEM_PROMPT = [
   '3. 断言里的文案必须能在 diff 的 `+` 行里找到（去掉前导 `+` 和引号后逐字比对）；找不到就是编造，不许写。',
   '4. 整个 diff 没有用户可见变化 → 输出空数组 []，不要硬凑定点。',
   '5. 埋点类改动没有日志通道，只能断言元素/文案在不在；不许输出 log-contains / no-error-log。',
-  '6. 每条定点必须能独立执行；需要先到某个页面或切状态时，在 precondition 里写 tapText / wait / key。',
-  '7. 输出 3~8 条，P0 优先；不足 3 条就按实际数量输出，不要凑数。',
-  '8. 断言优先用确定性类型（element-exists / text-contains / text-equals）；颜色、图标、对齐这类必须看图的点才用 visual，且只问「看得见 / 看不见」。',
-  '9. selector 默认只写 text。只有同名元素确实需要区分时才加 region；不确定就不要写，写错 region 会直接定位失败。',
-  '10. 断言只匹配当前屏幕（视口）里的元素：长页面目标可能在首屏之外时，先在 action 里加一次 {"type":"scroll","direction":"down","distanceRatio":0.5} 再断言；页面标题、第一屏的分组标题不要加 scroll。',
+  '6. 只对 `+` 行（新增/修改）的行为出题；上下文行（未改动的代码）不算改动，哪怕它就在 hunk 里。',
+  '7. 每条定点必须能独立执行；需要先到某个页面或切状态时，在 precondition 里写 tapText / wait / key。',
+  '8. 输出 3~8 条，P0 优先；不足 3 条就按实际数量输出，不要凑数。',
+  '9. 断言优先用确定性类型（element-exists / text-contains / text-equals）；只有文案由服务端下发、无法预知时才用 visual，且只问「看得见 / 看不见」，不要问颜色值、间距、符号重复这类像素级细节。',
+  '10. selector 默认只写 text。只有同名元素确实需要区分时才加 region；不确定就不要写，写错 region 会直接定位失败。',
+  '11. 断言只匹配当前屏幕（视口）里的元素：长页面目标可能在首屏之外时，先在 action 里加一次 {"type":"scroll","direction":"down","distanceRatio":0.5} 再断言；页面标题、第一屏的分组标题不要加 scroll。',
 ].join('\n');
 
 /**
