@@ -32,14 +32,19 @@ export interface RunResult {
   steps: StepResult[];
 }
 
-export interface RunHooks {
+export interface RunOptions {
   onStep?: (result: StepResult) => void;
+  /**
+   * 分段执行时置 false：由调用方在所有分段跑完后统一收尾。
+   * cli 需要在定点之间插导航，只能一段一段调 runSteps，不能每段都写 completed。
+   */
+  finishRun?: boolean;
 }
 
 export async function runSteps(
   steps: Step[],
   ctx: RunContext,
-  hooks: RunHooks = {},
+  options: RunOptions = {},
 ): Promise<RunResult> {
   const results: StepResult[] = [];
 
@@ -58,17 +63,17 @@ export async function runSteps(
       });
       const result: StepResult = { index: step.index, intent: step.intent, ok: true, artifacts };
       results.push(result);
-      hooks.onStep?.(result);
+      options.onStep?.(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result: StepResult = { index: step.index, intent: step.intent, ok: false, error: message };
       results.push(result);
-      hooks.onStep?.(result);
+      options.onStep?.(result);
       await ctx.store.finish(ctx.run, 'failed');
       return { runId: ctx.run.runId, status: 'failed', steps: results };
     }
   }
 
-  await ctx.store.finish(ctx.run, 'completed');
+  if (options.finishRun ?? true) await ctx.store.finish(ctx.run, 'completed');
   return { runId: ctx.run.runId, status: 'completed', steps: results };
 }
