@@ -5,19 +5,7 @@
  * 来源（手写 / PRD / diff）不同，输出类型相同，plan 不用改。
  */
 
-import type { Action } from './action.js';
-
-/** 元素选择器。优先用文案 + 相对位置，避免依赖不稳定的元素 id。 */
-export interface ElementSelector {
-  /** 元素文案（精确或包含） */
-  text?: string;
-  /** 元素类型，如 Button / Text */
-  type?: string;
-  /** 相对位置约束，用于区分同名元素 */
-  region?: 'top' | 'bottom' | 'left' | 'right' | 'center';
-  /** 第几个匹配项（默认 0） */
-  index?: number;
-}
+import type { ElementSelector, PlannedAction } from './action.js';
 
 /** 断言。确定性断言优先，visual 必须带置信度。 */
 export type Assertion =
@@ -34,10 +22,10 @@ export interface VerificationPoint {
   title: string;
   /** 来源：手写 / PRD / 代码改动 */
   source: { kind: 'manual' | 'prd' | 'diff'; ref: string };
-  /** 前置条件：到达目标页面前要做的事 */
-  precondition: Action[];
-  /** 验证动作：真正要执行的操作 */
-  action: Action[];
+  /** 前置条件：到达目标页面前要做的事（可含 selector 级动作） */
+  precondition: PlannedAction[];
+  /** 验证动作：真正要执行的操作（可含 selector 级动作） */
+  action: PlannedAction[];
   /** 断言：判断通过与否的条件 */
   assertions: Assertion[];
   priority: 'P0' | 'P1' | 'P2';

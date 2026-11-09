@@ -5,8 +5,8 @@
  * 其他包一律从这里取类型：import type { Action } from '../contracts/index.js';
  */
 
-export type { Action, Point } from './action.js';
+export type { Action, ElementSelector, PlannedAction, Point, TargetedAction } from './action.js';
 export type { LayoutNode, PageState } from './page-state.js';
-export type { Assertion, ElementSelector, VerificationPoint } from './point.js';
+export type { Assertion, VerificationPoint } from './point.js';
 export type { Step } from './step.js';
 export type { Verdict, VerdictStatus } from './verdict.js';
