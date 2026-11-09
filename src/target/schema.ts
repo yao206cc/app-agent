@@ -5,7 +5,13 @@
  * 不校验就会带着缺字段的定点一路跑到设备上，报错位置离真相很远。
  * 调用点限定三个入口：target（PRD / 手写）、perception（模型输出）、store（读盘）。
  */
-import type { Action, Assertion, ElementSelector, Point, VerificationPoint } from '../contracts/index.js';
+import type {
+  Assertion,
+  ElementSelector,
+  PlannedAction,
+  Point,
+  VerificationPoint,
+} from '../contracts/index.js';
 
 /** 校验失败：path 指明是第几条定点的哪个字段，便于把错误指回模型输出。 */
 export class PointSchemaError extends Error {
@@ -24,7 +30,18 @@ const REGIONS = ['top', 'bottom', 'left', 'right', 'center'] as const;
 const PRIORITIES = ['P0', 'P1', 'P2'] as const;
 const SOURCE_KINDS = ['manual', 'prd', 'diff'] as const;
 const KEY_CODES = ['back', 'home'] as const;
-const ACTION_TYPES = ['tap', 'longPress', 'swipe', 'input', 'key', 'launch', 'wait'] as const;
+const ACTION_TYPES = [
+  'tap',
+  'longPress',
+  'swipe',
+  'input',
+  'key',
+  'launch',
+  'wait',
+  'tapText',
+  'scroll',
+] as const;
+const SCROLL_DIRECTIONS = ['up', 'down'] as const;
 const ASSERTION_KINDS = [
   'element-exists',
   'text-equals',
@@ -93,7 +110,7 @@ function parseSelector(value: unknown, path: string): ElementSelector {
   return selector;
 }
 
-function parseAction(value: unknown, path: string): Action {
+function parseAction(value: unknown, path: string): PlannedAction {
   const raw = asRecord(value, path);
   const type = asEnum(raw.type, path + '.type', ACTION_TYPES);
   switch (type) {
@@ -125,6 +142,13 @@ function parseAction(value: unknown, path: string): Action {
       };
     case 'wait':
       return { type, ms: asNumber(raw.ms, path + '.ms') };
+    case 'tapText':
+      return { type, selector: parseSelector(raw.selector, path + '.selector') };
+    case 'scroll': {
+      const ratio = asNumber(raw.distanceRatio, path + '.distanceRatio');
+      if (ratio <= 0 || ratio > 1) fail(path + '.distanceRatio', '必须在 (0, 1] 之间，实际是 ' + ratio);
+      return { type, direction: asEnum(raw.direction, path + '.direction', SCROLL_DIRECTIONS), distanceRatio: ratio };
+    }
   }
 }
 
