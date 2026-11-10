@@ -37,7 +37,8 @@ import { createDevice } from '../device/registry.js';
 import { logger } from '../logger/index.js';
 import { planPoints } from '../plan/index.js';
 import { runSteps, type StepResult } from '../runner/index.js';
-import { FileStore, StateStore } from '../store/index.js';
+import { matchSelector } from '../selector/index.js';
+import { FileStore, StateStore, type DataStateEntry } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
@@ -224,6 +225,30 @@ function assertionTexts(point: VerificationPoint | undefined): string[] {
  * 调用方记 stateBlocks 并跳过这条定点——判 blocked 而不是 fail：
  * 状态没摆对时断言必然不成立，判 fail 就是把「没跑到」说成「功能坏了」。
  */
+/**
+ * 构造后校验「真的到页了」（docs/05 §3.5）。
+ *
+ * 为什么需要：`aa start` 返回 `start ability successfully.` 只代表命令被接受。
+ * 2026-11-10 实测两种静默失败——深链被设备端 shell 花括号展开时停在首页；
+ * H5 参数无效时渲染「网络请求失败」。两种情况下断言都落在错的页面上，
+ * 判 fail 就是把「没跑到」说成「功能坏了」。
+ *
+ * 返回 null = 到页（或条目没写 expectText）；返回字符串 = 没到页的原因。
+ */
+async function checkLanded(device: DevicePort, entry: DataStateEntry): Promise<string | null> {
+  const expectText = entry.expectText;
+  if (expectText === undefined) return null;
+  const layout = await device.layout();
+  if (layout === null) {
+    return '数据态「' + entry.id + '」构造后拿不到布局树：无法确认是否到达「' + entry.page + '」';
+  }
+  if (matchSelector(layout, { text: expectText }).length > 0) return null;
+  return (
+    '数据态「' + entry.id + '」构造后没到目标页：布局树里没有「' + expectText +
+    '」（期望页面「' + entry.page + '」）。命令可能成功但页面没换，检查深链 / H5 参数'
+  );
+}
+
 async function applyDataState(
   device: DevicePort,
   app: AppConfig['app'],
@@ -257,6 +282,8 @@ async function applyDataState(
   }
   await device.launch(app.bundleName, app.ability, deeplink);
   await sleep(NAV_SETTLE_MS);
+  const notLanded = await checkLanded(device, entry);
+  if (notLanded !== null) return notLanded;
   await states.markVerified(stateId, runId);
   logger.info('[' + (point?.id ?? '?') + '] 已构造数据态「' + stateId + '」：' + deeplink);
   return null;

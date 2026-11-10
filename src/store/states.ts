@@ -28,6 +28,11 @@ export interface DataStateEntry {
   page: string;
   description: string;
   how: DataStateHow;
+  /**
+   * 构造后校验「真的到页了」：布局树里应出现的文案（docs/05 §3.5）。
+   * 找不到 = 命令成功但页面没换，判 blocked 而不是 fail。
+   */
+  expectText?: string;
   /** 最后一次真机构造成功的时间（demo:run 回写，自更新） */
   verifiedAt?: string;
   /** 谁写的：manual / run:<runId> */
@@ -89,6 +94,7 @@ function parseEntry(value: unknown, path: string): DataStateEntry {
     source: asString(raw.source, path + '.source'),
   };
   if (raw.verifiedAt !== undefined) entry.verifiedAt = asString(raw.verifiedAt, path + '.verifiedAt');
+  if (raw.expectText !== undefined) entry.expectText = asString(raw.expectText, path + '.expectText');
   return entry;
 }
 

@@ -4,7 +4,7 @@
  * 用法：
  *   npm run demo:state -- --list
  *   npm run demo:state -- --set settlement-no-gift --page 结算页 --desc "无赠金楼层" --uri "yhd://settlement?mock=1&gift=none"
- *   npm run demo:state -- --set order-detail-done --page 订单详情页 --desc "已完成订单" --web "https://beta-yhd.m.jd.com/otsh5/pages/order/detail/index?orderId=3663238013877002"
+ *   npm run demo:state -- --set order-detail-done --page 订单详情页 --desc "已完成订单" --web "https://beta-yhd.m.jd.com/otsh5/pages/order/detail/index?orderId=3663238013877002" --expect "支付方式"
  *   npm run demo:state -- --set gift-expired --page 结算页 --desc "赠金已过期" --manual "把赠金余额改成 0 后重进结算页"
  *   npm run demo:state -- --rm settlement-no-gift
  *
@@ -26,7 +26,8 @@ function describe(entry: DataStateEntry): string {
         ? 'web ' + entry.how.url
         : 'manual（人工构造）';
   const verified = entry.verifiedAt === undefined ? '未真机确认' : 'verifiedAt ' + entry.verifiedAt;
-  return '  ' + entry.id + ' · ' + entry.page + ' · ' + entry.description + ' → ' + how + '（' + verified + '）';
+  const expect = entry.expectText === undefined ? '' : ' · 到页校验「' + entry.expectText + '」';
+  return '  ' + entry.id + ' · ' + entry.page + ' · ' + entry.description + ' → ' + how + expect + '（' + verified + '）';
 }
 
 /** 构造方式三选一：给多个或一个都不给都无法确定怎么摆状态，直接报错不猜。 */
@@ -69,7 +70,7 @@ async function main(): Promise<void> {
   const id = readFlag(argv, 'set');
   if (id === undefined) {
     throw new Error(
-      '用法：--list | --set <id> --page <页面> (--uri <深链> | --web <H5 地址> | --manual <步骤>) | --rm <id>',
+      '用法：--list | --set <id> --page <页面> (--uri <深链> | --web <H5 地址> | --manual <步骤>) [--expect <到页文案>] | --rm <id>',
     );
   }
   const page = readFlag(argv, 'page');
@@ -81,9 +82,19 @@ async function main(): Promise<void> {
     how: readHow(argv),
     source: 'manual',
   };
+  const expectText = readFlag(argv, 'expect');
+  if (expectText !== undefined) {
+    if (entry.how.kind === 'manual') {
+      throw new Error('--expect 只对 --uri / --web 有意义：manual 类不自动构造，没有「到页」可校验');
+    }
+    entry.expectText = expectText;
+  }
   await store.upsert(entry);
   logger.info('已登记数据态「' + id + '」→ ' + store.filePath);
-  logger.info('  下次 demo:run 遇到 dataState=' + id + ' 的定点会按知识库构造（manual 类判 blocked 并打印步骤）');
+  logger.info(
+    '  下次 demo:run 遇到 dataState=' + id + ' 的定点会按知识库构造（manual 类判 blocked 并打印步骤）' +
+      (entry.expectText === undefined ? '' : '；构造后校验布局树里有「' + entry.expectText + '」，没有判 blocked'),
+  );
 }
 
 main().catch((error: unknown) => {
