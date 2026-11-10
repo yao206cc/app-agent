@@ -57,6 +57,8 @@ const SYSTEM_PROMPT = [
   '9. 断言优先用确定性类型（element-exists / text-contains / text-equals）；只有文案由服务端下发、无法预知时才用 visual，且只问「看得见 / 看不见」，不要问颜色值、间距、符号重复这类像素级细节。',
   '10. selector 默认只写 text。只有同名元素确实需要区分时才加 region；不确定就不要写，写错 region 会直接定位失败。',
   '11. 断言只匹配当前屏幕（视口）里的元素：长页面目标可能在首屏之外时，先在 action 里加一次 {"type":"scroll","direction":"down","distanceRatio":0.5} 再断言；页面标题、第一屏的分组标题不要加 scroll。',
+  '12. 不许从 class 名推断视觉表现：`payment-container-top` 这类名字看着像分隔线，实际样式可能只是 padding 占位。分隔线、间距、对齐、字号一律不出题，只能断言「文案/元素在不在」。',
+  '13. 条件分支不出题：`payTitle` 为空才隐藏、`paymentType` 缺失才降级这类「依赖接口字段为空 / 异常数据」的分支，真机默认数据下不可达，出了只会判成假失败。只对默认数据下可见的路径出题。',
 ].join('\n');
 
 /**
