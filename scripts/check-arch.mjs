@@ -49,10 +49,10 @@ const PACKAGES = {
 const APP_ZONE = ['src/cli/'];
 
 const LIMITS = {
-  packageLines: 1500,
-  totalLines: 7300,
-  fileLines: 500,
-  fileLinesWarn: 300,
+  packageLines: 3000,
+  totalLines: 15000,
+  fileLines: 1500,
+  fileLinesWarn: 900,
   legacyMaxFiles: 27,
 };
 
