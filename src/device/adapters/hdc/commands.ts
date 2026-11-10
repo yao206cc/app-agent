@@ -19,6 +19,18 @@ export function listTargetsArgs(): string[] {
   return ['list', 'targets', '-v'];
 }
 
+/**
+ * 给设备端 shell 加引号（单引号包裹，内部单引号按 POSIX 规则转义）。
+ *
+ * 为什么必须加：`hdc shell <cmd>` 会把参数拼成一条命令，交给设备端 shell 再解析一遍。
+ * 深链里的 `params={"category":"jump",...}` 会被花括号展开（`{a,b}` → `a b`），
+ * 真机实测变成 `params=category:jump`，App 侧路由报 JSON 解析失败、页面停在首页，
+ * 而 `aa start` 仍返回 `start ability successfully.`（2026-11-10 实测，docs/10 §4.4）。
+ */
+export function quoteForDeviceShell(value: string): string {
+  return "'" + value.split("'").join("'\\''") + "'";
+}
+
 export function startArgs(bundleId: string, ability?: string, uri?: string): string[] {
   /**
    * `-b` 一律带上：只给 `-U` 时 aa start 走隐式匹配，多个 App 声明同一 scheme 时
@@ -26,7 +38,7 @@ export function startArgs(bundleId: string, ability?: string, uri?: string): str
    */
   const args = ['shell', 'aa', 'start', '-b', bundleId];
   if (ability !== undefined) args.push('-a', ability);
-  if (uri !== undefined) args.push('-U', uri);
+  if (uri !== undefined) args.push('-U', quoteForDeviceShell(uri));
   return args;
 }
 
