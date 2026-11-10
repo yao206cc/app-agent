@@ -20,6 +20,11 @@ export interface AppConfig {
    * 属应用私有协议，必须外置；空 = 不支持 how.kind=web 的数据态。
    */
   app: { bundleName: string; ability?: string; uri?: string; webDeeplink?: string };
+  /**
+   * environment = 换环境协议（docs/05 §3.8）：deeplink 含 {params} 占位，
+   * baseParams 是业务参数对象，netEnv / swimlane 由 cli 追加。空 = 不支持 --env。
+   */
+  environment: { deeplink?: string; baseParams?: Record<string, unknown> };
   hdc: { path: string; timeoutMs: number };
   vision: ModelConfig;
   /** PRD → 定点用的模型（docs/04 §七：target 允许调 LLM） */
@@ -87,6 +92,26 @@ function readList(env: NodeJS.ProcessEnv, key: string): string[] {
 }
 
 /**
+ * 读一个 JSON 对象配置项（如 APP_ENV_BASE_PARAMS）。
+ * 启动时就解析：写错了立刻报错，不要等到真机跑到一半才发现参数拼不出来（AGENTS §3.5）。
+ */
+function readJsonObject(env: NodeJS.ProcessEnv, key: string): Record<string, unknown> | undefined {
+  const raw = readOptional(env, key);
+  if (raw === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(key + ' 不是合法 JSON：' + reason + '（参考 .env.example）');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(key + ' 必须是 JSON 对象，例如 {"des":"productdetail","skuId":"123"}（参考 .env.example）');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
  * 纯函数：只吃 env，不读全局状态，便于单测与重放。
  * 缺必填项立刻抛错，不允许跑到一半才炸（AGENTS.md §3.5）。
  */
@@ -104,6 +129,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     );
   }
 
+  const envDeeplink = readOptional(env, 'APP_ENV_DEEPLINK');
+  if (envDeeplink !== undefined && !envDeeplink.includes('{params}')) {
+    throw new Error(
+      'APP_ENV_DEEPLINK 缺少 {params} 占位：模板要写成 openapp.yhdmobile://virtual?params={params}（参考 .env.example）',
+    );
+  }
+
   return {
     device: { serial: readOptional(env, 'DEVICE_SERIAL') },
     app: {
@@ -111,6 +143,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       ability: readOptional(env, 'APP_ABILITY'),
       uri: readOptional(env, 'APP_URI'),
       webDeeplink,
+    },
+    environment: {
+      deeplink: envDeeplink,
+      baseParams: readJsonObject(env, 'APP_ENV_BASE_PARAMS'),
     },
     hdc: {
       path: readOptional(env, 'HDC_PATH') ?? DEFAULT_HDC_PATH,

@@ -37,6 +37,17 @@ export interface PreflightRecord {
   advice: string[];
 }
 
+/**
+ * 环境切换记录（docs/05 §3.8）。
+ *
+ * 记在 run.json 里：同一条定点在不同环境上结论可能不同，证据不带环境就没法复核。
+ */
+export interface EnvironmentRecord {
+  netEnv: string;
+  swimlane?: string;
+  switchedAt: string;
+}
+
 export interface RunRecord {
   runId: string;
   startedAt: string;
@@ -52,6 +63,8 @@ export interface RunRecord {
   stateBlocks?: StateBlock[];
   /** 运行前置检查（docs/05 §3.6）：ok=false 时 judge 把全部定点判 blocked */
   preflight?: PreflightRecord;
+  /** 环境切换（docs/05 §3.8）：没带 --env 时不存在，表示「没换过环境」 */
+  environment?: EnvironmentRecord;
 }
 
 export interface StateBlock {
@@ -156,6 +169,12 @@ export class FileStore {
   /** 记一次前置检查结果。不改变 run 状态：没跑不等于跑失败。 */
   async setPreflight(run: RunRecord, result: PreflightRecord): Promise<void> {
     run.preflight = result;
+    await this.writeRun(run);
+  }
+
+  /** 记一次环境切换。同样不改变 run 状态：换环境是准备动作，不是结论。 */
+  async setEnvironment(run: RunRecord, record: EnvironmentRecord): Promise<void> {
+    run.environment = record;
     await this.writeRun(run);
   }
 

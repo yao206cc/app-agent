@@ -41,6 +41,7 @@ import { matchSelector } from '../selector/index.js';
 import { FileStore, StateStore, type DataStateEntry } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
+import { readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { runPreflight } from './preflight.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
 
@@ -308,6 +309,8 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfigFromEnv();
+  // 环境切换参数在这里一次校验完：非法就在连设备之前退出，不浪费一轮真机（docs/05 §3.8）
+  const envRequest = readEnvironmentRequest(argv, config.environment);
   const all = parsePoints(await readPoints(pointsPath));
   const limit = readLimit(argv);
   const points = limit === undefined ? all : all.slice(0, limit);
@@ -340,6 +343,17 @@ async function main(): Promise<void> {
   });
   await device.connect({ serial: choice.serial });
   logger.info('设备 ' + choice.serial + '（' + choice.source + ' / ' + (choice.transport ?? '?') + '）');
+
+  // 换环境：先把 netEnv / swimlane 投递给 App，再由下面的冷启动完成「重启」（docs/05 §3.8）。
+  // --env 与 --warm 互斥（readEnvironmentRequest 已拦），所以这里必然走冷启动。
+  const environment =
+    envRequest === undefined
+      ? undefined
+      : await switchEnvironment(device, config.app, config.environment, envRequest);
+  if (environment !== undefined) {
+    const lane = environment.swimlane === undefined ? '' : '（泳道 ' + environment.swimlane + '）';
+    logger.info('环境：' + environment.netEnv + lane);
+  }
 
   // 默认冷启动：不强杀的话 aa start 会恢复上次停留的页面，起始状态不可复现（docs/05 §3.3.1）
   await openApp(device, config.app, { coldStart: !hasFlag(argv, 'warm') });
@@ -376,6 +390,7 @@ async function main(): Promise<void> {
   logger.info('计划：' + plan.steps.length + ' 步 / ' + plan.groups.length + ' 条定点');
 
   if (preflight !== null) await store.setPreflight(run, preflight);
+  if (environment !== undefined) await store.setEnvironment(run, environment);
 
   const done = new Set<number>();
   let failed = false;
