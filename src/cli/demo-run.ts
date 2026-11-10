@@ -243,10 +243,22 @@ async function applyDataState(
   if (entry.how.kind === 'manual') {
     return '数据态「' + stateId + '」需要人工构造：' + entry.how.steps;
   }
-  await device.launch(app.bundleName, app.ability, entry.how.uri);
+  let deeplink: string;
+  if (entry.how.kind === 'web') {
+    if (app.webDeeplink === undefined) {
+      return (
+        '数据态「' + stateId + '」是 H5 页面（' + entry.how.url + '），但没配 APP_WEB_DEEPLINK：' +
+        '请在 .env 里填 H5 深链模板（含 {url} 占位，参考 .env.example）'
+      );
+    }
+    deeplink = app.webDeeplink.split('{url}').join(entry.how.url);
+  } else {
+    deeplink = entry.how.uri;
+  }
+  await device.launch(app.bundleName, app.ability, deeplink);
   await sleep(NAV_SETTLE_MS);
   await states.markVerified(stateId, runId);
-  logger.info('[' + (point?.id ?? '?') + '] 已构造数据态「' + stateId + '」：' + entry.how.uri);
+  logger.info('[' + (point?.id ?? '?') + '] 已构造数据态「' + stateId + '」：' + deeplink);
   return null;
 }
 

@@ -15,7 +15,11 @@ export interface ModelConfig {
 
 export interface AppConfig {
   device: { serial?: string };
-  app: { bundleName: string; ability?: string; uri?: string };
+  /**
+   * webDeeplink = H5 页面的深链模板（含 {url} 占位，docs/05 §3.5）。
+   * 属应用私有协议，必须外置；空 = 不支持 how.kind=web 的数据态。
+   */
+  app: { bundleName: string; ability?: string; uri?: string; webDeeplink?: string };
   hdc: { path: string; timeoutMs: number };
   vision: ModelConfig;
   /** PRD → 定点用的模型（docs/04 §七：target 允许调 LLM） */
@@ -91,6 +95,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       '缺少必填配置 APP_BUNDLE_NAME：请在 .env 里填被测应用包名（参考 .env.example）',
     );
   }
+  const webDeeplink = readOptional(env, 'APP_WEB_DEEPLINK');
+  if (webDeeplink !== undefined && !webDeeplink.includes('{url}')) {
+    throw new Error(
+      'APP_WEB_DEEPLINK 缺少 {url} 占位：模板要写成 openapp.yhdmobile://virtual?params={"category":"jump","des":"web","url":"{url}"}（参考 .env.example）',
+    );
+  }
 
   return {
     device: { serial: readOptional(env, 'DEVICE_SERIAL') },
@@ -98,6 +108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       bundleName,
       ability: readOptional(env, 'APP_ABILITY'),
       uri: readOptional(env, 'APP_URI'),
+      webDeeplink,
     },
     hdc: {
       path: readOptional(env, 'HDC_PATH') ?? DEFAULT_HDC_PATH,

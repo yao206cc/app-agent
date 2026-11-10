@@ -10,9 +10,15 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-/** 构造方式：uri = 深链启动（aa start -U）；manual = 人工摆状态 */
+/**
+ * 构造方式：
+ * - uri = 端上深链（aa start -U）
+ * - web = H5 页面地址，由调用方按 APP_WEB_DEEPLINK 模板包成深链
+ * - manual = 人工摆状态
+ */
 export type DataStateHow =
   | { kind: 'uri'; uri: string }
+  | { kind: 'web'; url: string }
   | { kind: 'manual'; steps: string };
 
 export interface DataStateEntry {
@@ -68,8 +74,9 @@ function parseHow(value: unknown, path: string): DataStateHow {
   const raw = asRecord(value, path);
   const kind = asString(raw.kind, path + '.kind');
   if (kind === 'uri') return { kind, uri: asString(raw.uri, path + '.uri') };
+  if (kind === 'web') return { kind, url: asString(raw.url, path + '.url') };
   if (kind === 'manual') return { kind, steps: asString(raw.steps, path + '.steps') };
-  return fail(path + '.kind', '只能是 uri / manual，实际是 ' + kind);
+  return fail(path + '.kind', '只能是 uri / web / manual，实际是 ' + kind);
 }
 
 function parseEntry(value: unknown, path: string): DataStateEntry {
