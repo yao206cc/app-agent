@@ -20,14 +20,7 @@ const TARGET_TEXT = '我的';
  * 底部 tab 栏在任何页面都存在，所以这个选择器与起始页面无关。
  */
 const TARGET_REGION = 'bottom' as const;
-const SETTLE_MS = 3000;
 const TOTAL_STEPS = 4;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
 
 async function main(): Promise<void> {
   const config = loadConfigFromEnv();

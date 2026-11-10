@@ -5,7 +5,8 @@
   "description": "H5 autonomous testing agent system",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "tsx src/index.ts",
+    "dev": "tsx src/cli/demo-hdc.ts",
+    "dev:legacy": "tsx src/index.ts",
     "demo:hdc": "tsx src/cli/demo-hdc.ts",
     "demo:perception": "tsx src/cli/demo-perception.ts",
     "demo:prd": "tsx src/cli/demo-prd.ts",
