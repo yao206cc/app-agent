@@ -41,6 +41,7 @@ import { matchSelector } from '../selector/index.js';
 import { FileStore, StateStore, type DataStateEntry } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
+import { runPreflight } from './preflight.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
 
 const REGIONS = ['top', 'bottom', 'left', 'right', 'center'] as const;
@@ -348,6 +349,22 @@ async function main(): Promise<void> {
     await runNav(device, step, region, '全局导航');
   }
 
+  // 运行前置检查（docs/05 §3.6）：放在全局导航之后，才能检查「我的」这类页面上的登录态信号
+  const preflight = hasFlag(argv, 'no-preflight')
+    ? null
+    : await runPreflight(device, {
+        errorPatterns: config.judge.errorPatterns,
+        loginMarkers: config.preflight.loginMarkers,
+      });
+  if (preflight !== null) {
+    if (preflight.ok) {
+      logger.info('前置检查：通过');
+    } else {
+      for (const reason of preflight.reasons) logger.error('前置检查未通过：' + reason);
+      for (const tip of preflight.advice) logger.info('  建议：' + tip);
+    }
+  }
+
   const store = new FileStore(config.run.runsDir);
   const stateStore = new StateStore(config.run.statesDir, config.app.bundleName);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
@@ -358,11 +375,17 @@ async function main(): Promise<void> {
   );
   logger.info('计划：' + plan.steps.length + ' 步 / ' + plan.groups.length + ' 条定点');
 
+  if (preflight !== null) await store.setPreflight(run, preflight);
+
   const done = new Set<number>();
   let failed = false;
+  const preflightPassed = preflight === null || preflight.ok;
+  if (!preflightPassed) {
+    logger.error('前置检查未通过：本轮不执行任何定点（judge 会判 blocked，不是 fail）');
+  }
 
   try {
-    for (const group of plan.groups) {
+    for (const group of preflightPassed ? plan.groups : []) {
       const point = pointById.get(group.pointId);
       const blockedReason = await applyDataState(device, config.app, stateStore, point, run.runId);
       if (blockedReason !== null) {
@@ -421,7 +444,7 @@ async function main(): Promise<void> {
 
   if (!failed) await store.finish(run, 'completed');
 
-  for (const group of plan.groups) {
+  for (const group of preflightPassed ? plan.groups : []) {
     const ok = group.stepIndexes.filter((index) => done.has(index)).length;
     const mark = ok === group.stepIndexes.length ? '✔' : '✘';
     logger.info('定点 ' + group.pointId + '：' + ok + '/' + group.stepIndexes.length + ' 步完成 ' + mark);
@@ -430,6 +453,8 @@ async function main(): Promise<void> {
   const status = failed ? 'failed' : 'completed';
   logger.info('运行目录：' + config.run.runsDir + '/' + run.runId + '（status=' + status + '）');
   if (failed) process.exitCode = 1;
+  // 前置检查没过：本轮没有产出任何结论，脚本调用方必须能感知（不是「跑完了」）
+  if (preflight !== null && !preflight.ok) process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {

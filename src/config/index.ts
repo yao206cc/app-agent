@@ -28,6 +28,8 @@ export interface AppConfig {
   joyspace: { cmd: string };
   /** 判定用：页面上出现这些文案就认为「页面没渲染出来」，判 blocked 而不是 fail */
   judge: { errorPatterns: string[] };
+  /** 运行前置检查用：页面上出现这些文案就认为「未登录 / 登录态失效」（docs/05 §3.6） */
+  preflight: { loginMarkers: string[] };
   /** 取证前关浮层用的关闭文案（docs/05 §3.3.2）；空 = 只靠右上角按钮与点外部兜底 */
   overlay: { dismissTexts: string[] };
   /** runsDir = 证据目录；statesDir = 数据态知识库目录（docs/05 §3.5） */
@@ -118,6 +120,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     reasoning: readModel(env, 'REASONING_MODEL'),
     joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
     judge: { errorPatterns: readList(env, 'PAGE_ERROR_PATTERNS') },
+    preflight: { loginMarkers: readList(env, 'LOGIN_MARKERS') },
     overlay: { dismissTexts: readList(env, 'DISMISS_TEXTS') },
     run: {
       runsDir: DEFAULT_RUNS_DIR,

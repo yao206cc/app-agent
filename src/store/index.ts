@@ -24,6 +24,19 @@ export interface StepArtifacts {
   unstable?: boolean;
 }
 
+/**
+ * 运行前置检查结果（docs/05 §3.6）。
+ *
+ * 记在 run.json 里而不是塞进 steps：检查没通过时一条定点都没执行，
+ * judge 据此把全部定点判 blocked（不是 fail）。
+ */
+export interface PreflightRecord {
+  ok: boolean;
+  checkedAt: string;
+  reasons: string[];
+  advice: string[];
+}
+
 export interface RunRecord {
   runId: string;
   startedAt: string;
@@ -37,6 +50,8 @@ export interface RunRecord {
    * 记在这里而不是塞进 steps：这些定点**一步都没执行**，judge 据此判 blocked 而不是 fail。
    */
   stateBlocks?: StateBlock[];
+  /** 运行前置检查（docs/05 §3.6）：ok=false 时 judge 把全部定点判 blocked */
+  preflight?: PreflightRecord;
 }
 
 export interface StateBlock {
@@ -135,6 +150,12 @@ export class FileStore {
     const blocks = run.stateBlocks ?? [];
     blocks.push({ ...input, at: new Date().toISOString() });
     run.stateBlocks = blocks;
+    await this.writeRun(run);
+  }
+
+  /** 记一次前置检查结果。不改变 run 状态：没跑不等于跑失败。 */
+  async setPreflight(run: RunRecord, result: PreflightRecord): Promise<void> {
+    run.preflight = result;
     await this.writeRun(run);
   }
 

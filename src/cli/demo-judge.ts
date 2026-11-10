@@ -21,7 +21,7 @@ import {
 } from '../judge/index.js';
 import { logger } from '../logger/index.js';
 import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
-import { stepDirName } from '../store/index.js';
+import { stepDirName, type PreflightRecord } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { readFlag } from './args.js';
 
@@ -197,6 +197,18 @@ function parseStateBlocks(raw: unknown): Map<string, { stateId: string; reason: 
   return blocks;
 }
 
+function parsePreflight(raw: unknown): PreflightRecord | undefined {
+  if (!isRecord(raw) || !isRecord(raw.preflight)) return undefined;
+  const { ok, checkedAt, reasons, advice } = raw.preflight;
+  if (typeof ok !== 'boolean' || typeof checkedAt !== 'string') return undefined;
+  return {
+    ok,
+    checkedAt,
+    reasons: Array.isArray(reasons) ? reasons.filter((item): item is string => typeof item === 'string') : [],
+    advice: Array.isArray(advice) ? advice.filter((item): item is string => typeof item === 'string') : [],
+  };
+}
+
 function printVerdicts(points: ReportPoint[]): void {
   for (const point of points) {
     const status = summarize(point.verdicts);
@@ -224,6 +236,11 @@ async function main(): Promise<void> {
   const meta = parseRunMeta(runRaw);
   const unstableSteps = parseUnstableSteps(runRaw);
   const stateBlocks = parseStateBlocks(runRaw);
+  const preflight = parsePreflight(runRaw);
+  if (preflight !== undefined && !preflight.ok) {
+    logger.error('前置检查未通过：' + preflight.reasons.join('；'));
+    for (const tip of preflight.advice) logger.info('  建议：' + tip);
+  }
 
   const byId = new Map(points.map((point) => [point.id, point]));
   const missing = groups.filter((group) => !byId.has(group.pointId)).map((group) => group.pointId);
@@ -245,6 +262,24 @@ async function main(): Promise<void> {
   for (const group of groups) {
     const point = byId.get(group.pointId);
     if (point === undefined) continue;
+    if (preflight !== undefined && !preflight.ok) {
+      const reason =
+        '运行前置检查未通过：' +
+        preflight.reasons.join('；') +
+        (preflight.advice.length > 0 ? '。建议：' + preflight.advice.join('；') : '');
+      const verdicts: Verdict[] = point.assertions.map((_, index) => ({
+        pointId: point.id,
+        assertionId: assertionIdOf(point.id, index),
+        runId: meta.runId,
+        status: 'blocked',
+        confidence: 0,
+        reason,
+        evidence: [join(runDir, 'run.json')],
+      }));
+      allVerdicts.push(...verdicts);
+      reportPoints.push({ pointId: group.pointId, title: group.title, priority: group.priority, verdicts });
+      continue;
+    }
     const block = stateBlocks.get(group.pointId);
     if (block !== undefined) {
       const verdicts: Verdict[] = point.assertions.map((_, index) => ({
