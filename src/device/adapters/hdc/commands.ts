@@ -20,9 +20,14 @@ export function listTargetsArgs(): string[] {
 }
 
 export function startArgs(bundleId: string, ability?: string, uri?: string): string[] {
-  if (uri !== undefined) return ['shell', 'aa', 'start', '-U', uri];
-  if (ability !== undefined) return ['shell', 'aa', 'start', '-b', bundleId, '-a', ability];
-  return ['shell', 'aa', 'start', '-b', bundleId];
+  /**
+   * `-b` 一律带上：只给 `-U` 时 aa start 走隐式匹配，多个 App 声明同一 scheme 时
+   * 真机弹「选择打开方式」，后续取证全落在系统弹窗上（2026-11-10 实测，docs/10 §4.4）。
+   */
+  const args = ['shell', 'aa', 'start', '-b', bundleId];
+  if (ability !== undefined) args.push('-a', ability);
+  if (uri !== undefined) args.push('-U', uri);
+  return args;
 }
 
 /**
