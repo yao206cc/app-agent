@@ -20,6 +20,7 @@ import {
   dumpLayoutArgs,
   fileRecvArgs,
   forceStopArgs,
+  inputTextArgs,
   keyEventArgs,
   listTargetsArgs,
   longClickArgs,
@@ -96,8 +97,13 @@ export class HdcDevice implements DevicePort {
     await this.shell(swipeArgs(from, to, durationMs));
   }
 
-  async key(code: 'back' | 'home'): Promise<void> {
+  async key(code: 'back' | 'home' | 'delete'): Promise<void> {
     await this.shell(keyEventArgs(code));
+  }
+
+  /** inputText = 点坐标后输入：先点再输入，调用方不必自己补一次点击。 */
+  async input(point: Point, text: string): Promise<void> {
+    await this.shell(inputTextArgs(point, text));
   }
 
   /**

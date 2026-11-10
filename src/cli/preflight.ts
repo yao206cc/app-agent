@@ -59,7 +59,7 @@ export async function runPreflight(
   const loginHit = firstHit(layout, options.loginMarkers);
   if (loginHit !== null) {
     reasons.push('页面命中登录文案「' + loginHit + '」：登录态失效');
-    advice.push('先人工登录，或换有数据的账号；登录不自动处理（docs/03 §四）');
+    advice.push('先跑 npm run demo:login -- --env <netEnv>（人工代理，docs/05 §3.9），或换有数据的账号');
   }
 
   return { ok: reasons.length === 0, checkedAt, reasons, advice };

@@ -9,6 +9,10 @@
 export interface LayoutNode {
   text?: string;
   type?: string;
+  /** 勾选态（Checkbox 才有）：登录前判断协议是否已勾，避免反向取消 */
+  checked?: boolean;
+  /** 焦点态（输入框才有）：点完到键盘弹出有动画，焦点没到就发按键会被吞掉 */
+  focused?: boolean;
   bounds: { left: number; top: number; right: number; bottom: number };
   clickable: boolean;
   children: LayoutNode[];

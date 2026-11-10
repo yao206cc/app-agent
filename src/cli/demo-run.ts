@@ -38,11 +38,12 @@ import { logger } from '../logger/index.js';
 import { planPoints } from '../plan/index.js';
 import { runSteps, type StepResult } from '../runner/index.js';
 import { matchSelector } from '../selector/index.js';
-import { FileStore, StateStore, type DataStateEntry } from '../store/index.js';
+import { FileStore, StateStore, type DataStateEntry, type SessionRecord } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
 import { readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { runPreflight } from './preflight.js';
+import { readSession } from './session.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
 
 const REGIONS = ['top', 'bottom', 'left', 'right', 'center'] as const;
@@ -391,6 +392,23 @@ async function main(): Promise<void> {
 
   if (preflight !== null) await store.setPreflight(run, preflight);
   if (environment !== undefined) await store.setEnvironment(run, environment);
+
+  // 登录会话（docs/05 §3.9）：只记 pin / 环境 / 时间，不记密码。
+  // 环境不一致只提示不阻断：换环境本身不影响定点执行，影响的是结论归属。
+  const session = await readSession(config.session.dir, config.app.bundleName);
+  if (session !== null) {
+    const record: SessionRecord = {
+      pin: session.pin,
+      netEnv: session.netEnv,
+      loggedInAt: session.loggedInAt,
+    };
+    if (environment !== undefined && environment.netEnv !== session.netEnv) {
+      record.mismatch =
+        '本次 --env ' + environment.netEnv + ' 与上次登录环境 ' + session.netEnv + ' 不一致：结论归属可能不对';
+      logger.warn('会话：' + record.mismatch);
+    }
+    await store.setSession(run, record);
+  }
 
   const done = new Set<number>();
   let failed = false;

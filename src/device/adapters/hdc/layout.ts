@@ -55,6 +55,11 @@ function parseNode(value: unknown): LayoutNode | null {
   };
   if (text !== undefined) result.text = text;
   if (type !== undefined) result.type = type;
+  // focused 只对输入框有意义：其它节点也带 focused=false，写上去只会让「没焦点」和「不是输入框」分不开
+  const focused = asString(attributes.focused);
+  if (type === 'TextInput' && focused !== undefined) result.focused = focused === 'true';
+  // 只有 checkable 节点才带 checked：普通节点也写 checked=false，会让「未勾选」和「不是勾选框」分不开
+  if (asString(attributes.checkable) === 'true') result.checked = asString(attributes.checked) === 'true';
   return result;
 }
 

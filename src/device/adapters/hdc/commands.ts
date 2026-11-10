@@ -99,10 +99,31 @@ export function swipeArgs(from: Point, to: Point, durationMs: number): string[] 
   ];
 }
 
-export function keyEventArgs(code: 'back' | 'home'): string[] {
+/** 2055 = Backspace（docs/10 §八）。 */
+const KEY_DELETE_CODE = '2055';
+
+/**
+ * 退格走 uinput，不走 uitest：2026-11-10 真机实测 `uitest uiInput keyEvent 2055`
+ * 在 H5 输入框上不生效（键盘已弹出、焦点也在框内，连按 10 次值不变），
+ * 而 `uinput -K -d 2055` 每次删一个字符。
+ */
+export function keyEventArgs(code: 'back' | 'home' | 'delete'): string[] {
+  if (code === 'delete') return ['shell', 'uinput', '-K', '-d', KEY_DELETE_CODE];
   return ['shell', 'uitest', 'uiInput', 'keyEvent', code === 'back' ? 'Back' : 'Home'];
 }
 
+/**
+ * 文本同样要给设备端 shell 加引号：密码 / 账号里出现空格或特殊字符时，
+ * 不加引号会被设备端 shell 拆成多个参数（与 -U 的坑同源，docs/10 §4.4）。
+ */
 export function inputTextArgs(point: Point, text: string): string[] {
-  return ['shell', 'uitest', 'uiInput', 'inputText', String(point.x), String(point.y), text];
+  return [
+    'shell',
+    'uitest',
+    'uiInput',
+    'inputText',
+    String(point.x),
+    String(point.y),
+    quoteForDeviceShell(text),
+  ];
 }

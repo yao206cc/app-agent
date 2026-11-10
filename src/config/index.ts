@@ -13,6 +13,23 @@ export interface ModelConfig {
   apiKey?: string;
 }
 
+/**
+ * 登录（人工代理，docs/05 §3.9）。
+ *
+ * 入口文案 / 提交按钮 / 验证码文案都是 App 业务文案，必须外置（AGENTS §3.1）；
+ * 账号按环境区分，格式 `pin:password`，解析在 cli/login（这里只原样透传）。
+ */
+export interface LoginConfig {
+  /** 登录入口文案，顺序 = 点击顺序（从冷启动首页开始）；空 = 不支持 demo:login */
+  entryTexts: string[];
+  /** 提交按钮文案；空 = 不支持 demo:login */
+  submitText?: string;
+  /** 验证码 / 风控文案：登录后命中即判 blocked；空 = 无法区分验证码与密码错误 */
+  challengeTexts: string[];
+  /** 按环境区分的测试账号原始值 `pin:password` */
+  accounts: { production?: string; uat?: string; test?: string };
+}
+
 export interface AppConfig {
   device: { serial?: string };
   /**
@@ -39,6 +56,10 @@ export interface AppConfig {
   overlay: { dismissTexts: string[] };
   /** runsDir = 证据目录；statesDir = 数据态知识库目录（docs/05 §3.5） */
   run: { runsDir: string; statesDir: string };
+  /** 登录与会话（docs/05 §3.9）：入口文案 / 提交文案 / 验证码文案 / 按环境账号 */
+  login: LoginConfig;
+  /** sessionDir = 登录会话目录（docs/05 §3.9）；只记 pin，不记密码 */
+  session: { dir: string };
 }
 
 /**
@@ -53,6 +74,8 @@ const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_RUNS_DIR = 'data/runs';
 /** 数据态知识库：运行期积累的知识，按包名分文件；属技术默认值，可用 STATE_STORE_DIR 覆盖 */
 const DEFAULT_STATES_DIR = 'data/states';
+/** 登录会话目录：运行产物，按包名分文件，不进 git；属技术默认值（与 runsDir 同源） */
+const DEFAULT_SESSION_DIR = 'data/session';
 const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -162,6 +185,17 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       runsDir: DEFAULT_RUNS_DIR,
       statesDir: readOptional(env, 'STATE_STORE_DIR') ?? DEFAULT_STATES_DIR,
     },
+    login: {
+      entryTexts: readList(env, 'LOGIN_ENTRY_TEXTS'),
+      submitText: readOptional(env, 'LOGIN_SUBMIT_TEXT'),
+      challengeTexts: readList(env, 'LOGIN_CHALLENGE_TEXTS'),
+      accounts: {
+        production: readOptional(env, 'TEST_ACCOUNT_PRODUCTION'),
+        uat: readOptional(env, 'TEST_ACCOUNT_UAT'),
+        test: readOptional(env, 'TEST_ACCOUNT_TEST'),
+      },
+    },
+    session: { dir: readOptional(env, 'SESSION_DIR') ?? DEFAULT_SESSION_DIR },
   };
 }
 

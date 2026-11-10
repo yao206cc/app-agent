@@ -40,8 +40,18 @@ export interface DevicePort {
    */
   swipe(from: Point, to: Point, durationMs: number): Promise<void>;
 
-  /** 系统按键 */
-  key(code: 'back' | 'home'): Promise<void>;
+  /**
+   * 系统按键。
+   * delete = 退格（清空输入框用）：hdc 走 `uinput -K -d 2055`，
+   * `uitest uiInput keyEvent 2055` 在 H5 输入框上无效（2026-11-10 真机实测，docs/10 §八）。
+   */
+  key(code: 'back' | 'home' | 'delete'): Promise<void>;
+
+  /**
+   * 在坐标处输入文本：先点该坐标再输入（hdc 的 inputText 语义）。
+   * 不支持时抛错，不许静默忽略。
+   */
+  input(point: Point, text: string): Promise<void>;
 
   /** 启动 App。ability / uri 留空时由适配器决定默认入口 */
   launch(bundleId: string, ability?: string, uri?: string): Promise<void>;

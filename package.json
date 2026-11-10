@@ -14,6 +14,7 @@
     "demo:run": "tsx src/cli/demo-run.ts",
     "demo:judge": "tsx src/cli/demo-judge.ts",
     "demo:state": "tsx src/cli/demo-state.ts",
+    "demo:login": "tsx src/cli/demo-login.ts",
     "build": "tsc",
     "lint": "eslint src/",
     "format": "prettier --write src/",

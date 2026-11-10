@@ -48,6 +48,20 @@ export interface EnvironmentRecord {
   switchedAt: string;
 }
 
+/**
+ * 登录会话记录（docs/05 §3.9）。
+ *
+ * 只记 pin，不记密码：证据要能说明「这轮结论是哪个账号跑出来的」，
+ * 但密码一旦落盘就成了新的泄露面（docs/09 R18）。
+ */
+export interface SessionRecord {
+  pin: string;
+  netEnv: string;
+  loggedInAt: string;
+  /** 本次运行环境与上次登录环境不一致时的说明；一致时不存在 */
+  mismatch?: string;
+}
+
 export interface RunRecord {
   runId: string;
   startedAt: string;
@@ -65,6 +79,8 @@ export interface RunRecord {
   preflight?: PreflightRecord;
   /** 环境切换（docs/05 §3.8）：没带 --env 时不存在，表示「没换过环境」 */
   environment?: EnvironmentRecord;
+  /** 登录会话（docs/05 §3.9）：没有会话文件时不存在，表示「不知道是哪个账号」 */
+  session?: SessionRecord;
 }
 
 export interface StateBlock {
@@ -175,6 +191,12 @@ export class FileStore {
   /** 记一次环境切换。同样不改变 run 状态：换环境是准备动作，不是结论。 */
   async setEnvironment(run: RunRecord, record: EnvironmentRecord): Promise<void> {
     run.environment = record;
+    await this.writeRun(run);
+  }
+
+  /** 记一次登录会话。同样不改变 run 状态：登录是准备动作，不是结论。 */
+  async setSession(run: RunRecord, record: SessionRecord): Promise<void> {
+    run.session = record;
     await this.writeRun(run);
   }
 
