@@ -288,9 +288,15 @@ async function main(): Promise<void> {
   await writeFile(join(runDir, 'report.md'), markdown, 'utf8');
 
   printVerdicts(reportPoints);
-  const failed = reportPoints.filter((point) => summarize(point.verdicts) !== 'pass').length;
+  // 分开数：把「阻塞」并进「未通过」会让人去查不存在的 bug（docs/05 §3.5）
+  const count = (status: string): number =>
+    reportPoints.filter((point) => summarize(point.verdicts) === status).length;
+  const failed = reportPoints.length - count('pass');
   logger.info('报告：' + join(runDir, 'report.md'));
-  logger.info('结论：' + (reportPoints.length - failed) + ' 通过 / ' + failed + ' 未通过（共 ' + reportPoints.length + ' 条）');
+  logger.info(
+    '结论：' + count('pass') + ' 通过 / ' + count('fail') + ' 失败 / ' + count('blocked') + ' 阻塞 / ' +
+      count('uncertain') + ' 判不了（共 ' + reportPoints.length + ' 条）',
+  );
   if (failed > 0) process.exitCode = 1;
 }
 
