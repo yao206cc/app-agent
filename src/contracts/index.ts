@@ -6,6 +6,14 @@
  */
 
 export type { Action, ElementSelector, PlannedAction, Point, TargetedAction } from './action.js';
+export type {
+  ExploreAnomaly,
+  ExploreCandidate,
+  ExploreDecision,
+  ExploreInventory,
+  ExplorePageRecord,
+  ExploreSummary,
+} from './explore.js';
 export type { LayoutNode, PageState } from './page-state.js';
 export type { Assertion, VerificationPoint } from './point.js';
 export type { Step } from './step.js';

@@ -33,8 +33,25 @@ export interface CompleteOptions {
   timeoutMs?: number;
 }
 
+/** 一次调用的用量。服务端不返回 usage 时整个对象不存在，不填 0 冒充。 */
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface CompletionResult {
+  text: string;
+  usage?: TokenUsage;
+}
+
 export interface InferenceClient {
   complete(messages: ChatMessage[], options?: CompleteOptions): Promise<string>;
+  /**
+   * 需要记账时用这个（探索预算要写 token 数）。
+   * complete 只是它的薄封装：两处都走同一条调用路径，避免两份实现漂移。
+   */
+  completeWithUsage(messages: ChatMessage[], options?: CompleteOptions): Promise<CompletionResult>;
 }
 
 /** 配置不全时抛这个：调用方据此提示「去 .env 配 REASONING_MODEL_*」。 */
@@ -110,15 +127,19 @@ export function createInference(
     );
   }
 
-  const client = new OpenAI({ baseURL: baseUrl, apiKey });
+  const sdk = new OpenAI({ baseURL: baseUrl, apiKey });
 
-  return {
+  const client: InferenceClient = {
     async complete(messages, options) {
+      const result = await client.completeWithUsage(messages, options);
+      return result.text;
+    },
+    async completeWithUsage(messages, options) {
       if (messages.length === 0) {
         throw new Error('messages 为空：至少给一条 system 或 user 消息');
       }
       const timeoutMs = options?.timeoutMs;
-      const response = await client.chat.completions.create(
+      const response = await sdk.chat.completions.create(
         {
           model,
           messages: messages.map(toSdkMessage),
@@ -132,9 +153,19 @@ export function createInference(
         throw new Error('模型返回空内容：不返回空串，避免下游把空当合法（model=' + model + '）');
       }
       logger.debug('模型返回 ' + content.length + ' 字符（model=' + model + '）');
-      return content;
+      const usage = response.usage;
+      if (usage === undefined || usage === null) return { text: content };
+      return {
+        text: content,
+        usage: {
+          promptTokens: usage.prompt_tokens,
+          completionTokens: usage.completion_tokens,
+          totalTokens: usage.total_tokens,
+        },
+      };
     },
   };
+  return client;
 }
 
 /**

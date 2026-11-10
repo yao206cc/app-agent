@@ -12,6 +12,7 @@ import type { DevicePort, DeviceTarget } from '../../port.js';
 import { HdcError, classifyAaFailure } from './errors.js';
 import { runHdc, type CommandResult } from './exec.js';
 import { parseLayout } from './layout.js';
+import { parseForeground } from './missions.js';
 import {
   REMOTE_LAYOUT,
   REMOTE_SCREENSHOT,
@@ -24,6 +25,7 @@ import {
   keyEventArgs,
   listTargetsArgs,
   longClickArgs,
+  missionListArgs,
   screenCapArgs,
   startArgs,
   swipeArgs,
@@ -147,9 +149,16 @@ export class HdcDevice implements DevicePort {
     return parseLayout(raw);
   }
 
-  /** 鸿蒙当前拿不到前台应用（docs/05 §3.2），返回 null，不猜。 */
+  /**
+   * 当前前台应用：`aa dump -l` 的 mission list 里取 `ability type [PAGE]` + `state #FOREGROUND`
+   * 那一条的 bundle name（2026-11-10 真机实测，docs/10 §4.5）。
+   *
+   * 用途：探索的出界守卫（docs/05 §3.7）——点了会跳出 App 的入口后，靠它发现并回退。
+   * 解析不到返回 null，不猜。
+   */
   async foreground(): Promise<{ bundleId: string; ability?: string } | null> {
-    return null;
+    const result = await this.exec(missionListArgs());
+    return parseForeground(result.stdout);
   }
 
   private async resolveMainElement(bundleId: string): Promise<string> {

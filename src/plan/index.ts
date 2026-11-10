@@ -19,7 +19,7 @@ export interface PlannedRun {
   groups: PointGroup[];
 }
 
-function describeAction(action: PlannedAction): string {
+export function describeAction(action: PlannedAction): string {
   switch (action.type) {
     case 'tap':
       return '点击 (' + action.point.x + ',' + action.point.y + ')';
@@ -90,4 +90,17 @@ export function planPoints(points: VerificationPoint[]): PlannedRun {
   }
 
   return { steps, groups };
+}
+
+/**
+ * 单个动作 → 一步（探索路径用，docs/05 §3.7）。
+ *
+ * 与 planPoints 的分工：探索没有定点、没有断言，「步骤从哪来」由 explore 决定；
+ * 但「步骤长什么样」仍然只有 plan 说了算，两条路径共用 runner / store 后半段（docs/04 §5.2）。
+ */
+export function planAction(index: number, intent: string, action: PlannedAction): Step {
+  if (!Number.isInteger(index) || index < 1) {
+    throw new Error('步骤序号必须是从 1 开始的整数（对应证据目录 step-001）');
+  }
+  return { index, intent, action };
 }

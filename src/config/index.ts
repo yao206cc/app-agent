@@ -60,6 +60,28 @@ export interface AppConfig {
   login: LoginConfig;
   /** sessionDir = 登录会话目录（docs/05 §3.9）；只记 pin，不记密码 */
   session: { dir: string };
+  /**
+   * 探索预算与护栏（docs/05 §3.7）。
+   * blockTexts 是业务文案（支付 / 下单 / 删除…），必须外置；空 = demo:explore 拒绝运行。
+   */
+  explore: {
+    maxSteps: number;
+    maxModelCalls: number;
+    modelTimeoutMs: number;
+    blockTexts: string[];
+    /** EXPLORE_EXIT_TEXTS：进去就收不回来的入口（相机 / 拍照 / 浏览器…），命中即丢弃 */
+    exitTexts: string[];
+    /** EXPLORE_MAX_OFF_APP_STEPS：单次受控出界最多几步（docs/05 §3.7） */
+    maxOffAppSteps: number;
+    /** EXPLORE_MAX_OFF_APP_TOTAL：整轮受控出界累计步数上限 */
+    maxOffAppTotal: number;
+    /** EXPLORE_OFF_APP_MAX_PICKS：单次出界最多点几张图（无文案图片类元素） */
+    offAppMaxPicks: number;
+    /** EXPLORE_OFF_APP_ALLOW_TEXTS：出界期间唯一允许的文案；空 = 出界即回退（安全降级） */
+    offAppAllowTexts: string[];
+    /** EXPLORE_OFF_APP_DENY_TEXTS：出界期间优先拒绝的文案（属性 / 详细信息 / 编辑…） */
+    offAppDenyTexts: string[];
+  };
 }
 
 /**
@@ -76,6 +98,24 @@ const DEFAULT_RUNS_DIR = 'data/runs';
 const DEFAULT_STATES_DIR = 'data/states';
 /** 登录会话目录：运行产物，按包名分文件，不进 git；属技术默认值（与 runsDir 同源） */
 const DEFAULT_SESSION_DIR = 'data/session';
+/**
+ * 探索预算默认值（docs/05 §3.7）：
+ * - 20 步是 docs/08 阶段 6 的验收口径（「连续探索 20 步不卡死」）
+ * - 模型调用与步数分开计：--replay 时步数照走、调用为 0
+ * - 单次 60s 覆盖 deepseek-flash 正常耗时；超时按决策失败处理，不静默降级
+ */
+const DEFAULT_EXPLORE_MAX_STEPS = 20;
+const DEFAULT_EXPLORE_MAX_MODEL_CALLS = 20;
+const DEFAULT_EXPLORE_MODEL_TIMEOUT_MS = 60000;
+/**
+ * 受控出界预算（docs/05 §3.7）：
+ * - 单次 4 步够走完「相册 → 选图 → 确定 → 返回」，再多就是漫游
+ * - 整轮 12 步 = 最多 3 次完整子流程，防止模型反复进出系统应用
+ * - 点图 1 张：点图会改相册选中态，一次子流程只需要一张
+ */
+const DEFAULT_EXPLORE_MAX_OFF_APP_STEPS = 4;
+const DEFAULT_EXPLORE_MAX_OFF_APP_TOTAL = 12;
+const DEFAULT_EXPLORE_OFF_APP_MAX_PICKS = 1;
 const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -112,6 +152,17 @@ function readList(env: NodeJS.ProcessEnv, key: string): string[] {
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item !== '');
+}
+
+/** 读正整数配置项：写错立刻报错，不静默退回默认值（AGENTS §3.5）。 */
+function readInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  const raw = readOptional(env, key);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(key + ' 必须是正整数，当前是「' + raw + '」（参考 .env.example）');
+  }
+  return value;
 }
 
 /**
@@ -196,6 +247,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       },
     },
     session: { dir: readOptional(env, 'SESSION_DIR') ?? DEFAULT_SESSION_DIR },
+    explore: {
+      maxSteps: readInt(env, 'EXPLORE_MAX_STEPS', DEFAULT_EXPLORE_MAX_STEPS),
+      maxModelCalls: readInt(env, 'EXPLORE_MAX_MODEL_CALLS', DEFAULT_EXPLORE_MAX_MODEL_CALLS),
+      modelTimeoutMs: readInt(env, 'EXPLORE_MODEL_TIMEOUT_MS', DEFAULT_EXPLORE_MODEL_TIMEOUT_MS),
+      blockTexts: readList(env, 'EXPLORE_BLOCK_TEXTS'),
+      exitTexts: readList(env, 'EXPLORE_EXIT_TEXTS'),
+      maxOffAppSteps: readInt(env, 'EXPLORE_MAX_OFF_APP_STEPS', DEFAULT_EXPLORE_MAX_OFF_APP_STEPS),
+      maxOffAppTotal: readInt(env, 'EXPLORE_MAX_OFF_APP_TOTAL', DEFAULT_EXPLORE_MAX_OFF_APP_TOTAL),
+      offAppMaxPicks: readInt(env, 'EXPLORE_OFF_APP_MAX_PICKS', DEFAULT_EXPLORE_OFF_APP_MAX_PICKS),
+      offAppAllowTexts: readList(env, 'EXPLORE_OFF_APP_ALLOW_TEXTS'),
+      offAppDenyTexts: readList(env, 'EXPLORE_OFF_APP_DENY_TEXTS'),
+    },
   };
 }
 

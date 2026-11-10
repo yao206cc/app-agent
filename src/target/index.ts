@@ -11,4 +11,5 @@ export { parsePrd } from './prd.js';
 export { stripCodeFence } from '../inference/index.js';
 export type { ParsePrdOptions } from './prd.js';
 export type { ParseDiffOptions } from './diff.js';
-export { PointSchemaError, parsePoints } from './schema.js';
+/** parseAction 也对外：探索重放要校验 decision 文件里的动作（docs/05 §3.7） */
+export { PointSchemaError, parseAction, parsePoints } from './schema.js';

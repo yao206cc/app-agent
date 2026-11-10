@@ -20,6 +20,16 @@ export function listTargetsArgs(): string[] {
 }
 
 /**
+ * 查前台应用（docs/10 §4.5）。
+ *
+ * 用 `-l`（只 dump mission list）而不是 `-a`（全量）：真机实测 0.35s vs 2s+，
+ * 而两者都带 `state #FOREGROUND`。探索每步都要查一次，差 5 倍会直接拖长整轮。
+ */
+export function missionListArgs(): string[] {
+  return ['shell', 'aa', 'dump', '-l'];
+}
+
+/**
  * 给设备端 shell 加引号（单引号包裹，内部单引号按 POSIX 规则转义）。
  *
  * 为什么必须加：`hdc shell <cmd>` 会把参数拼成一条命令，交给设备端 shell 再解析一遍。

@@ -6,7 +6,12 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { LayoutNode } from '../contracts/index.js';
+import type {
+  ExploreDecision,
+  ExploreInventory,
+  ExploreSummary,
+  LayoutNode,
+} from '../contracts/index.js';
 
 /** 知识库读写也归 store（docs/04 §4.1：记忆 → store）；这里只转出去，调用方不必知道它在哪个文件。 */
 export { StateStore, StateSchemaError, parseStateFile } from './states.js';
@@ -81,6 +86,8 @@ export interface RunRecord {
   environment?: EnvironmentRecord;
   /** 登录会话（docs/05 §3.9）：没有会话文件时不存在，表示「不知道是哪个账号」 */
   session?: SessionRecord;
+  /** 探索收尾（docs/05 §3.7）：定点路径不存在，表示「这轮不是探索」 */
+  explore?: ExploreSummary;
 }
 
 export interface StateBlock {
@@ -197,6 +204,36 @@ export class FileStore {
   /** 记一次登录会话。同样不改变 run 状态：登录是准备动作，不是结论。 */
   async setSession(run: RunRecord, record: SessionRecord): Promise<void> {
     run.session = record;
+    await this.writeRun(run);
+  }
+
+  /** 记一次探索决策：`decision-<step>.json`，重放时按步号读回来（docs/05 §3.7）。 */
+  async saveDecision(run: RunRecord, decision: ExploreDecision): Promise<string> {
+    const path = join(this.runsDir, run.runId, 'decision-' + pad(decision.stepIndex, 3) + '.json');
+    await writeFile(path, JSON.stringify(decision, null, 2), 'utf8');
+    return path;
+  }
+
+  /**
+   * 记一次受控出界的决策：`off-app-<step>.json`（docs/05 §3.7）。
+   * 单独一个前缀：重放只读 `decision-*.json`，出界步骤因此被跳过，不会把系统页面的动作套回 App。
+   */
+  async saveOffAppDecision(run: RunRecord, decision: ExploreDecision): Promise<string> {
+    const path = join(this.runsDir, run.runId, 'off-app-' + pad(decision.stepIndex, 3) + '.json');
+    await writeFile(path, JSON.stringify(decision, null, 2), 'utf8');
+    return path;
+  }
+
+  /** 记页面清单与异常：`pages.json`（docs/05 §2.7）。 */
+  async saveInventory(run: RunRecord, inventory: ExploreInventory): Promise<string> {
+    const path = join(this.runsDir, run.runId, 'pages.json');
+    await writeFile(path, JSON.stringify(inventory, null, 2), 'utf8');
+    return path;
+  }
+
+  /** 记探索收尾原因。同样不改变 run 状态：停在哪一步不是结论。 */
+  async setExplore(run: RunRecord, summary: ExploreSummary): Promise<void> {
+    run.explore = summary;
     await this.writeRun(run);
   }
 

@@ -110,7 +110,13 @@ function parseSelector(value: unknown, path: string): ElementSelector {
   return selector;
 }
 
-function parseAction(value: unknown, path: string): PlannedAction {
+/**
+ * 校验并构造一个 PlannedAction。
+ *
+ * 导出给探索重放用（docs/05 §3.7）：decision-<step>.json 里的 chosen / candidates[].action
+ * 与 points.json 里的 action 是同一个结构，两处各写一份校验器必然漂移。
+ */
+export function parseAction(value: unknown, path: string): PlannedAction {
   const raw = asRecord(value, path);
   const type = asEnum(raw.type, path + '.type', ACTION_TYPES);
   switch (type) {
