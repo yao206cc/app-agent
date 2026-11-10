@@ -16,6 +16,7 @@ import { loadConfigFromEnv } from '../config/index.js';
 import { logger } from '../logger/index.js';
 import { createInference } from '../inference/index.js';
 import { parseDiff } from '../target/index.js';
+import { StateStore } from '../store/index.js';
 import type { VerificationPoint } from '../contracts/index.js';
 import { readDiff, type DiffSource } from './diff-intake.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
@@ -104,10 +105,16 @@ async function main(): Promise<void> {
   logger.info('diff：' + source.text.length + ' 字符（来源 ' + source.ref + '）');
 
   const client = createInference(config.reasoning);
+  const stateStore = new StateStore(config.run.statesDir, config.app.bundleName);
+  const knownStates = (await stateStore.load()).map((entry) => entry.id);
+  logger.info(
+    '已知数据态：' + (knownStates.length === 0 ? '（无，条件分支不出题）' : knownStates.join(' / ')),
+  );
   const points = await parseDiff(source.text, {
     client,
     ref: source.ref,
     maxChars: readMaxChars(argv),
+    knownStates,
   });
 
   logger.info('定点：' + points.length + ' 条（来源 ' + source.ref + '）');

@@ -29,7 +29,7 @@
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { loadConfigFromEnv } from '../config/index.js';
+import { loadConfigFromEnv, type AppConfig } from '../config/index.js';
 import type { ElementSelector, Point, Step, VerificationPoint } from '../contracts/index.js';
 import { discoverDevices, selectDevice } from '../device/discovery.js';
 import type { DevicePort } from '../device/port.js';
@@ -37,7 +37,7 @@ import { createDevice } from '../device/registry.js';
 import { logger } from '../logger/index.js';
 import { planPoints } from '../plan/index.js';
 import { runSteps, type StepResult } from '../runner/index.js';
-import { FileStore } from '../store/index.js';
+import { FileStore, StateStore } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
@@ -217,6 +217,39 @@ function assertionTexts(point: VerificationPoint | undefined): string[] {
   return texts;
 }
 
+/**
+ * 按知识库把 App 摆到定点要求的数据态（docs/05 §3.5）。
+ *
+ * 返回 null = 已就绪（或这条定点不需要数据态）；返回字符串 = 构造不了的原因，
+ * 调用方记 stateBlocks 并跳过这条定点——判 blocked 而不是 fail：
+ * 状态没摆对时断言必然不成立，判 fail 就是把「没跑到」说成「功能坏了」。
+ */
+async function applyDataState(
+  device: DevicePort,
+  app: AppConfig['app'],
+  states: StateStore,
+  point: VerificationPoint | undefined,
+  runId: string,
+): Promise<string | null> {
+  const stateId = point?.dataState;
+  if (stateId === undefined) return null;
+  const entry = await states.find(stateId);
+  if (entry === undefined) {
+    return (
+      '知识库里没有数据态「' + stateId + '」：先登记（npm run demo:state -- --set ' + stateId +
+      ' --page <页面> --uri <深链>），文件 ' + states.filePath
+    );
+  }
+  if (entry.how.kind === 'manual') {
+    return '数据态「' + stateId + '」需要人工构造：' + entry.how.steps;
+  }
+  await device.launch(app.bundleName, app.ability, entry.how.uri);
+  await sleep(NAV_SETTLE_MS);
+  await states.markVerified(stateId, runId);
+  logger.info('[' + (point?.id ?? '?') + '] 已构造数据态「' + stateId + '」：' + entry.how.uri);
+  return null;
+}
+
 async function readPoints(path: string): Promise<unknown> {
   const raw = await readFile(path, 'utf8');
   try {
@@ -277,6 +310,7 @@ async function main(): Promise<void> {
   }
 
   const store = new FileStore(config.run.runsDir);
+  const stateStore = new StateStore(config.run.statesDir, config.app.bundleName);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
   await writeFile(
     join(config.run.runsDir, run.runId, 'plan.json'),
@@ -290,6 +324,17 @@ async function main(): Promise<void> {
 
   try {
     for (const group of plan.groups) {
+      const point = pointById.get(group.pointId);
+      const blockedReason = await applyDataState(device, config.app, stateStore, point, run.runId);
+      if (blockedReason !== null) {
+        await store.blockState(run, {
+          pointId: group.pointId,
+          stateId: point?.dataState ?? '?',
+          reason: blockedReason,
+        });
+        logger.error('[' + group.pointId + '] 跳过（数据态）：' + blockedReason);
+        continue;
+      }
       for (const step of nav.byPoint.get(group.pointId) ?? []) {
         await runNav(device, step, undefined, '[' + group.pointId + '] 导航');
       }

@@ -12,7 +12,13 @@ import { join } from 'node:path';
 import { loadConfigFromEnv } from '../config/index.js';
 import type { LayoutNode, Step, Verdict, VerificationPoint } from '../contracts/index.js';
 import { createInference } from '../inference/index.js';
-import { createVisionJudge, judgePoint, type Observation, type VisionJudge } from '../judge/index.js';
+import {
+  assertionIdOf,
+  createVisionJudge,
+  judgePoint,
+  type Observation,
+  type VisionJudge,
+} from '../judge/index.js';
 import { logger } from '../logger/index.js';
 import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
 import { stepDirName } from '../store/index.js';
@@ -175,6 +181,22 @@ function parseUnstableSteps(raw: unknown): Set<number> {
   return unstable;
 }
 
+/**
+ * run.json 里「因数据态没跑」的定点（docs/05 §3.5）。老 run 没有该字段 = 空表。
+ * 这些定点一步都没执行，没有证据可判：整条 blocked，**不许判 fail**。
+ */
+function parseStateBlocks(raw: unknown): Map<string, { stateId: string; reason: string }> {
+  const blocks = new Map<string, { stateId: string; reason: string }>();
+  if (!isRecord(raw) || !Array.isArray(raw.stateBlocks)) return blocks;
+  for (const item of raw.stateBlocks) {
+    if (!isRecord(item)) continue;
+    const { pointId, stateId, reason } = item;
+    if (typeof pointId !== 'string' || typeof stateId !== 'string' || typeof reason !== 'string') continue;
+    blocks.set(pointId, { stateId, reason });
+  }
+  return blocks;
+}
+
 function printVerdicts(points: ReportPoint[]): void {
   for (const point of points) {
     const status = summarize(point.verdicts);
@@ -201,6 +223,7 @@ async function main(): Promise<void> {
   const runRaw = await readJson(join(runDir, 'run.json'));
   const meta = parseRunMeta(runRaw);
   const unstableSteps = parseUnstableSteps(runRaw);
+  const stateBlocks = parseStateBlocks(runRaw);
 
   const byId = new Map(points.map((point) => [point.id, point]));
   const missing = groups.filter((group) => !byId.has(group.pointId)).map((group) => group.pointId);
@@ -222,6 +245,21 @@ async function main(): Promise<void> {
   for (const group of groups) {
     const point = byId.get(group.pointId);
     if (point === undefined) continue;
+    const block = stateBlocks.get(group.pointId);
+    if (block !== undefined) {
+      const verdicts: Verdict[] = point.assertions.map((_, index) => ({
+        pointId: point.id,
+        assertionId: assertionIdOf(point.id, index),
+        runId: meta.runId,
+        status: 'blocked',
+        confidence: 0,
+        reason: '数据态「' + block.stateId + '」没构造出来：' + block.reason,
+        evidence: [join(runDir, 'run.json')],
+      }));
+      allVerdicts.push(...verdicts);
+      reportPoints.push({ pointId: group.pointId, title: group.title, priority: group.priority, verdicts });
+      continue;
+    }
     const needsShot = point.assertions.some((assertion) => assertion.kind === 'visual');
     const stepIndex = observeStepIndex(group, steps);
     const observation = await readObservation(runDir, stepIndex, needsShot, unstableSteps.has(stepIndex));
