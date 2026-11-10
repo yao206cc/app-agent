@@ -26,7 +26,8 @@ export interface AppConfig {
   judge: { errorPatterns: string[] };
   /** 取证前关浮层用的关闭文案（docs/05 §3.3.2）；空 = 只靠右上角按钮与点外部兜底 */
   overlay: { dismissTexts: string[] };
-  run: { runsDir: string };
+  /** runsDir = 证据目录；statesDir = 数据态知识库目录（docs/05 §3.5） */
+  run: { runsDir: string; statesDir: string };
 }
 
 /**
@@ -39,6 +40,8 @@ export interface AppConfig {
 const DEFAULT_HDC_PATH = 'hdc';
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_RUNS_DIR = 'data/runs';
+/** 数据态知识库：运行期积累的知识，按包名分文件；属技术默认值，可用 STATE_STORE_DIR 覆盖 */
+const DEFAULT_STATES_DIR = 'data/states';
 const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -105,7 +108,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
     judge: { errorPatterns: readList(env, 'PAGE_ERROR_PATTERNS') },
     overlay: { dismissTexts: readList(env, 'DISMISS_TEXTS') },
-    run: { runsDir: DEFAULT_RUNS_DIR },
+    run: {
+      runsDir: DEFAULT_RUNS_DIR,
+      statesDir: readOptional(env, 'STATE_STORE_DIR') ?? DEFAULT_STATES_DIR,
+    },
   };
 }
 

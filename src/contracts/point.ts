@@ -29,4 +29,9 @@ export interface VerificationPoint {
   /** 断言：判断通过与否的条件 */
   assertions: Assertion[];
   priority: 'P0' | 'P1' | 'P2';
+  /**
+   * 数据态 id（docs/05 §3.5）。这条定点只有在某个数据状态下才有意义时必填，如「结算页无赠金」。
+   * 只写 id，不写构造方式：构造方式在知识库（data/states/）里，换环境 / 换账号只改知识库。
+   */
+  dataState?: string;
 }

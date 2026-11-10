@@ -199,7 +199,7 @@ function parseVerificationPoint(value: unknown, path: string): VerificationPoint
   if (assertions.length === 0) {
     fail(path + '.assertions', '至少一条断言：没有断言就无法判定通过与否');
   }
-  return {
+  const point: VerificationPoint = {
     id: asString(raw.id, path + '.id'),
     title: asString(raw.title, path + '.title'),
     source: {
@@ -215,6 +215,9 @@ function parseVerificationPoint(value: unknown, path: string): VerificationPoint
     assertions,
     priority: asEnum(raw.priority, path + '.priority', PRIORITIES),
   };
+  // 数据态 id 只做「非空字符串」校验：id 在不在知识库里由 demo:run 查（schema 不该读磁盘）
+  if (raw.dataState !== undefined) point.dataState = asString(raw.dataState, path + '.dataState');
+  return point;
 }
 
 /**

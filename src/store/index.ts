@@ -8,6 +8,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LayoutNode } from '../contracts/index.js';
 
+/** 知识库读写也归 store（docs/04 §4.1：记忆 → store）；这里只转出去，调用方不必知道它在哪个文件。 */
+export { StateStore, StateSchemaError, parseStateFile } from './states.js';
+export type { DataStateEntry, DataStateHow, StateFile } from './states.js';
+
 export interface StepArtifacts {
   index: number;
   intent: string;
@@ -28,6 +32,18 @@ export interface RunRecord {
   device: string;
   bundleName: string;
   steps: StepArtifacts[];
+  /**
+   * 因数据态构造不了而没跑的定点（docs/05 §3.5）。
+   * 记在这里而不是塞进 steps：这些定点**一步都没执行**，judge 据此判 blocked 而不是 fail。
+   */
+  stateBlocks?: StateBlock[];
+}
+
+export interface StateBlock {
+  pointId: string;
+  stateId: string;
+  reason: string;
+  at: string;
 }
 
 export interface CreateRunInput {
@@ -111,6 +127,14 @@ export class FileStore {
   async finish(run: RunRecord, status: 'completed' | 'failed'): Promise<void> {
     run.status = status;
     run.finishedAt = new Date().toISOString();
+    await this.writeRun(run);
+  }
+
+  /** 记一条「定点因数据态没跑」。不改变 run 状态：没跑到不等于跑失败。 */
+  async blockState(run: RunRecord, input: { pointId: string; stateId: string; reason: string }): Promise<void> {
+    const blocks = run.stateBlocks ?? [];
+    blocks.push({ ...input, at: new Date().toISOString() });
+    run.stateBlocks = blocks;
     await this.writeRun(run);
   }
 
