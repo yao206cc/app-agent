@@ -18,11 +18,41 @@ const REGION_RATIO = 0.6;
 /** 一个可用的界面元素：布局树节点 + 算好的中心点与区域。 */
 export interface UiElement {
   text?: string;
+  /**
+   * 子文案标签：自身没有 text 时，取子节点文案拼成一句（只用于展示）。
+   * 底部 tab 这类「容器可点、文案在子节点」的入口全靠它才能被模型认出来。
+   */
+  label?: string;
   type?: string;
   bounds: LayoutNode['bounds'];
   center: Point;
   clickable: boolean;
   region: Region;
+}
+
+/** 子文案最多取几段 / 多少字：只做展示标签，太长会把 prompt 撑爆。 */
+const LABEL_MAX_PARTS = 3;
+const LABEL_MAX_CHARS = 24;
+/** 标签必须像人话：至少含一个字母 / 数字 / 汉字（过滤图标字形、零宽字符）。 */
+const LABEL_VISIBLE = /[\p{L}\p{N}]/u;
+
+function descendantLabel(node: LayoutNode): string | undefined {
+  const parts: string[] = [];
+  const visit = (current: LayoutNode): void => {
+    for (const child of current.children) {
+      if (parts.length >= LABEL_MAX_PARTS) return;
+      const text = child.text?.trim();
+      if (text !== undefined && text !== '' && LABEL_VISIBLE.test(text) && !parts.includes(text)) {
+        parts.push(text);
+        continue;
+      }
+      visit(child);
+    }
+  };
+  visit(node);
+  if (parts.length === 0) return undefined;
+  const joined = parts.join(' / ');
+  return joined.length > LABEL_MAX_CHARS ? joined.slice(0, LABEL_MAX_CHARS) : joined;
 }
 
 export function flatten(root: LayoutNode): LayoutNode[] {
@@ -84,7 +114,14 @@ export function extractElements(
   const screen = root.bounds;
   return flatten(root)
     .filter((node) => (options.clickableOnly === true ? node.clickable : node.clickable || node.text !== undefined))
-    .map((node) => toElement(node, screen));
+    .map((node) => {
+      const element = toElement(node, screen);
+      if (element.text === undefined) {
+        const label = descendantLabel(node);
+        if (label !== undefined) element.label = label;
+      }
+      return element;
+    });
 }
 
 /** 先精确匹配，再退化为包含匹配（docs/05 §2.4 的「精确或包含」）。 */

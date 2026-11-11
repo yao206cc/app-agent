@@ -54,6 +54,14 @@ function matchesAny(text: string | undefined, texts: string[]): boolean {
 }
 
 /**
+ * 护栏匹配用：自身文案优先，没有就用子文案标签。
+ * 容器可点、文案在子节点时（底部 tab / 「提交订单」按钮），只看自身文案会漏挡。
+ */
+function guardText(element: UiElement): string | undefined {
+  return element.text ?? element.label;
+}
+
+/**
  * 出界期间允许「点一张图」的元素类型（ArkUI 组件名，属技术默认值，AGENTS §3.2）。
  * 只认图片类：无文案的列表行 / 容器不在其中，避免把「更多」菜单当成缩略图点开。
  */
@@ -103,8 +111,9 @@ export interface ParseOptions {
 
 /** 出界期间的唯一放行规则：allow 命中才留，deny 优先拒绝，点图受预算限制。 */
 function offAppAction(element: UiElement, filter: OffAppFilter): PlannedAction | null {
+  // deny 优先，且按「自身文案或子文案」判：容器可点、文案在子节点时也不能放过「属性 / 详情」
+  if (matchesAny(guardText(element), filter.denyTexts)) return null;
   if (element.text !== undefined) {
-    if (matchesAny(element.text, filter.denyTexts)) return null;
     if (!matchesAny(element.text, filter.allowTexts)) return null;
     return elementAction(element);
   }
@@ -121,9 +130,9 @@ function toAction(record: Record<string, unknown>, options: ParseOptions): Plann
     }
     const element = options.elements[elementIndex];
     if (!element.clickable) return null;
-    if (matchesAny(element.text, options.blockTexts)) return null;
+    if (matchesAny(guardText(element), options.blockTexts)) return null;
     // 出界入口在「执行前」就挡住：相机 / 浏览器一旦打开，副作用已经发生（docs/05 §3.7）
-    if (matchesAny(element.text, options.exitTexts)) return null;
+    if (matchesAny(guardText(element), options.exitTexts)) return null;
     if (options.offApp !== undefined) return offAppAction(element, options.offApp);
     return elementAction(element);
   }

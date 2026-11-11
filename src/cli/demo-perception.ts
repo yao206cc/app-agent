@@ -26,7 +26,7 @@ import { readFlag } from './args.js';
 const MAX_LISTED = 12;
 
 function describeElement(element: UiElement): string {
-  const label = element.text ?? '(无文案)';
+  const label = element.text ?? element.label ?? '(无文案)';
   const kind = element.type ?? '?';
   return label + ' [' + kind + '] (' + element.center.x + ',' + element.center.y + ') ' + element.region;
 }

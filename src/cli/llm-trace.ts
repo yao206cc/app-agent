@@ -115,7 +115,10 @@ export function createLlmTrace(options: LlmTraceOptions): LlmTracer {
       if (options.level === 'full') {
         logBlock('[LLM system] ', summary.system);
         logBlock('[LLM user] ', summary.user);
+        return;
       }
+      // summary 也要能看到「指令」：只打前 200 字，够判断这一步在让模型干什么
+      logger.info('[LLM 指令] ' + oneLine(summary.user, SUMMARY_CHARS));
       return;
     }
 

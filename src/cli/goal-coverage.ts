@@ -38,7 +38,8 @@ function describeScope(verdict: CoverageVerdict): string {
   const scope = verdict.scope;
   if (scope === undefined) return '（没有搜索范围：结论无效，需重跑）';
   const actions = scope.actions.length === 0 ? '无' : scope.actions.join(', ');
-  return '搜索范围：' + scope.steps + ' 步 / ' + scope.pages + ' 个页面 / 试过 ' + actions;
+  const recoveries = scope.recoveries === undefined ? '' : ' / 自恢复 ' + scope.recoveries + ' 次';
+  return '搜索范围：' + scope.steps + ' 步 / ' + scope.pages + ' 个页面 / 试过 ' + actions + recoveries;
 }
 
 /** 控制台覆盖矩阵：一行一条目标，四态固定中文名。 */

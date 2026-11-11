@@ -59,7 +59,7 @@ function describeElement(element: UiElement, index: number): string {
   return (
     index +
     ' | ' +
-    (element.text ?? '(无文案)') +
+    (element.text ?? element.label ?? '(无文案)') +
     ' | ' +
     (element.type ?? '?') +
     ' | ' +
@@ -87,6 +87,9 @@ export function buildGoalPrompt(input: GoalDecideInput, elements: UiElement[]): 
 
   lines.push('');
   lines.push('当前页面指纹：' + input.observation.signature);
+  if (input.observation.title !== undefined) {
+    lines.push('当前页面：' + input.observation.title + '（启发式标签，仅供参考）');
+  }
   lines.push('可点击元素（elementIndex | 文案 | 类型 | 区域）：');
   elements.forEach((element, index) => {
     lines.push(describeElement(element, index));

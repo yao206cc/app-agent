@@ -15,6 +15,8 @@ import type { ExploreCandidate, GoalSpec, LayoutNode } from '../contracts/index.
 export interface ExploreObservation {
   signature: string;
   layout: LayoutNode | null;
+  /** 页面标题（顶部区域第一段非空文案）：只做标签，帮模型判断「当前在哪」 */
+  title?: string;
 }
 
 /** 走过的一步：用于让模型知道「哪条路已经走过、结果是什么」。 */

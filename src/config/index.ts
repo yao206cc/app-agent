@@ -98,6 +98,8 @@ export interface AppConfig {
     maxSteps: number;
     maxModelCalls: number;
     vision: boolean;
+    /** 出界 / 错误页自恢复次数：用完才判 blocked（docs/05 §3.12） */
+    maxRecoveries: number;
   };
 }
 
@@ -147,6 +149,7 @@ const DEFAULT_EXPLORE_OFF_APP_MAX_PICKS = 1;
 const DEFAULT_GOAL_MAX_STEPS = 30;
 const DEFAULT_GOAL_MAX_MODEL_CALLS = 30;
 const DEFAULT_GOAL_VISION = false;
+const DEFAULT_GOAL_MAX_RECOVERIES = 3;
 const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -327,6 +330,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       maxSteps: readInt(env, 'GOAL_MAX_STEPS', DEFAULT_GOAL_MAX_STEPS),
       maxModelCalls: readInt(env, 'GOAL_MAX_MODEL_CALLS', DEFAULT_GOAL_MAX_MODEL_CALLS),
       vision: readBool(env, 'GOAL_VISION', DEFAULT_GOAL_VISION),
+      maxRecoveries: readInt(env, 'GOAL_MAX_RECOVERIES', DEFAULT_GOAL_MAX_RECOVERIES),
     },
   };
 }

@@ -26,7 +26,7 @@ import {
   type GoalDecider,
 } from '../explore/index.js';
 import { judgeGoal } from '../judge/coverage.js';
-import type { Observation, VisionJudge } from '../judge/index.js';
+import { pageErrorHit, type Observation, type VisionJudge } from '../judge/index.js';
 import { logger } from '../logger/index.js';
 import { flatten, signatureOf } from '../perception/index.js';
 import { describeAction, planAction } from '../plan/index.js';
@@ -49,8 +49,14 @@ const INTENT_PREFIX = '目标：';
 const BACK_ACTION: PlannedAction = { type: 'key', code: 'back' };
 /** 页面标题最多取多少字：只做标签，不做断言。 */
 const TITLE_MAX_CHARS = 20;
+/** 标题必须像人话：至少含一个字母 / 数字 / 汉字（过滤图标字形、零宽字符）。 */
+const TITLE_VISIBLE = /[\p{L}\p{N}]/u;
+/** 文件名不是标题：H5 页面偶尔把图片名当文案吐出来。 */
+const TITLE_NOISE = /\.(png|jpe?g|webp|gif|svg)$/i;
 /** 搜索范围里最多记多少个入口：报告要能读，不是流水账。 */
 const SCOPE_ACTION_LIMIT = 20;
+/** 单个目标允许的模型调用失败次数：一次空内容 / 超时不该把整条目标判死。 */
+const MODEL_ERROR_LIMIT = 2;
 
 export interface GoalRunDeps {
   device: DevicePort;
@@ -66,6 +72,10 @@ export interface GoalRunDeps {
   errorPatterns: string[];
   maxSteps: number;
   maxModelCalls: number;
+  /** 出界 / 错误页自恢复次数：用完才判 blocked（docs/05 §3.12） */
+  maxRecoveries: number;
+  /** 冷启动被测 App：恢复用，由 cli 注入（本文件不认识 AppConfig） */
+  relaunch: () => Promise<void>;
   pagesDir: string;
   /** 跨轮记忆：只影响先试哪条路，不改判据 */
   snapshot: MemorySnapshot;
@@ -103,7 +113,10 @@ interface PageEvidence {
 
 async function observe(device: DevicePort): Promise<ExploreObservation> {
   const layout = await device.layout();
-  return { signature: signatureOf(layout), layout };
+  const observation: ExploreObservation = { signature: signatureOf(layout), layout };
+  const title = titleOf(layout);
+  if (title !== undefined) observation.title = title;
+  return observation;
 }
 
 function triedSetOf(map: Map<string, Set<string>>, signature: string): Set<string> {
@@ -121,6 +134,8 @@ function titleOf(layout: ExploreObservation['layout']): string | undefined {
   for (const node of flatten(layout)) {
     const text = node.text?.trim();
     if (text === undefined || text === '') continue;
+    if (!TITLE_VISIBLE.test(text)) continue;
+    if (TITLE_NOISE.test(text)) continue;
     if (node.bounds.top > limit) continue;
     return text.length > TITLE_MAX_CHARS ? text.slice(0, TITLE_MAX_CHARS) : text;
   }
@@ -217,6 +232,10 @@ export async function runGoal(
 
   let stepIndex = 1;
   let modelCalls = 0;
+  /** 模型调用失败次数（空内容 / 超时 / 网络）：达到上限才收尾 blocked */
+  let modelErrors = 0;
+  /** 出界 / 错误页自恢复次数：写进 scope，报告要能看出结论是怎么来的 */
+  let recoveries = 0;
   /** 上一次「声称已达成」被 judge 否决的原因：喂回下一轮，避免原地重复声称 */
   let claimRejection: string | undefined;
   let observation = await observe(device);
@@ -241,11 +260,15 @@ export async function runGoal(
   recordPage(snapshot, observation);
   let evidence = await capturePageEvidence(device, deps.pagesDir, observation);
 
-  const scopeOf = (): CoverageScope => ({
-    steps: stepIndex - 1,
-    pages: pagesSeen.size,
-    actions: actions.slice(0, SCOPE_ACTION_LIMIT),
-  });
+  const scopeOf = (): CoverageScope => {
+    const scope: CoverageScope = {
+      steps: stepIndex - 1,
+      pages: pagesSeen.size,
+      actions: actions.slice(0, SCOPE_ACTION_LIMIT),
+    };
+    if (recoveries > 0) scope.recoveries = recoveries;
+    return scope;
+  };
 
   const judgeNow = (): Promise<CoverageVerdict> => {
     const input = {
@@ -286,6 +309,69 @@ export async function runGoal(
     pages: pagesSeen.size,
   });
 
+  /**
+   * 环境性中断的自恢复（docs/05 §3.12）：出界先 back，仍在外面就冷启动；错误页直接冷启动。
+   * 每次消耗 1 步，用完才判 blocked——「点一下跳出 App」不该让整条目标作废。
+   */
+  const recover = async (kind: 'offapp' | 'errorpage', detail: string): Promise<boolean> => {
+    if (recoveries >= deps.maxRecoveries) return false;
+    recoveries += 1;
+    trace.write({ kind: 'recover.start', step: stepIndex, detail: kind + '：' + detail });
+    logger.warn(
+      '第 ' + stepIndex + ' 步：' + detail + ' → 自恢复（' + recoveries + '/' + deps.maxRecoveries + '）',
+    );
+    if (kind === 'offapp') {
+      // 多数系统应用（浏览器 / 相册）back 就回到被测 App，比冷启动便宜
+      try {
+        await runSteps(
+          [planAction(stepIndex, INTENT_PREFIX + '恢复：返回', BACK_ACTION)],
+          { run, device, store },
+          { finishRun: false, overlay: deps.overlay, onEvent: deps.onEvent },
+        );
+      } catch (error) {
+        logger.warn('恢复时按 back 失败：' + (error instanceof Error ? error.message : String(error)));
+      }
+      const afterBack = await device.foreground();
+      if (afterBack !== null && afterBack.bundleId === deps.bundleName) {
+        trace.write({ kind: 'recover.ok', step: stepIndex, detail: 'back 回到 ' + deps.bundleName });
+        return true;
+      }
+    }
+    try {
+      await deps.relaunch();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      trace.write({ kind: 'recover.fail', step: stepIndex, detail: '冷启动失败：' + message });
+      return false;
+    }
+    const afterLaunch = await device.foreground();
+    const ok = afterLaunch === null || afterLaunch.bundleId === deps.bundleName;
+    trace.write({
+      kind: 'recover.ok',
+      step: stepIndex,
+      detail: ok ? '冷启动回到 ' + deps.bundleName : '冷启动后前台仍是 ' + afterLaunch.bundleId,
+    });
+    return ok;
+  };
+
+  /** 恢复后重新观测取证；拿不到布局树返回 false（调用方收尾 blocked）。 */
+  const resume = async (before: string, kind: 'offapp' | 'errorpage'): Promise<boolean> => {
+    stepIndex += 1;
+    const next = await observe(device);
+    if (next.layout === null) return false;
+    history.push({
+      stepIndex,
+      pageSignature: before,
+      actionKey: 'recover:' + kind,
+      nextSignature: next.signature,
+    });
+    observation = next;
+    pagesSeen.add(next.signature);
+    recordPage(snapshot, next);
+    evidence = await capturePageEvidence(device, deps.pagesDir, next);
+    return true;
+  };
+
   // 记忆里的成功路径：指纹一致才重放，不一致就整条放弃（不硬套）
   const memoryPath = snapshot.goals[goalKey(goal.objective)]?.path ?? [];
   let memoryIndex = 0;
@@ -300,12 +386,47 @@ export async function runGoal(
     // 前台守卫：目标模式不走出界子流程，离开被测 App 就是「到不了」（docs/05 §3.12）
     const foreground = await device.foreground();
     if (foreground !== null && foreground.bundleId !== deps.bundleName) {
-      return finish(
-        await conclude(
-          '探索期间离开了被测 App（当前 ' + foreground.bundleId + '）：目标模式不走出界子流程，解锁 / 回前台后重跑',
-          'blocked',
-        ),
-      );
+      // 把 App 切走的那个动作记进死路：恢复后不再点它
+      const last = history[history.length - 1];
+      if (last !== undefined) {
+        deadEnds.push({
+          key: deadEndKey(last.pageSignature, last.actionKey),
+          pageSignature: last.pageSignature,
+          actionKey: last.actionKey,
+          reason: '动作把 App 切到了 ' + foreground.bundleId,
+        });
+      }
+      const before = observation.signature;
+      const recovered = await recover('offapp', '离开了被测 App（当前 ' + foreground.bundleId + '）');
+      if (!recovered || !(await resume(before, 'offapp'))) {
+        return finish(
+          await conclude(
+            '探索期间离开了被测 App（当前 ' +
+              foreground.bundleId +
+              '），自恢复 ' +
+              recoveries +
+              ' 次仍回不来：解锁 / 回前台后重跑',
+            'blocked',
+          ),
+        );
+      }
+      continue;
+    }
+
+    // 错误页也是环境性中断：先冷启动，别把「没渲染出来」当「没找到」（docs/09 R22）
+    const errorHit = pageErrorHit(observation.layout, deps.errorPatterns);
+    if (errorHit !== null) {
+      const before = observation.signature;
+      const recovered = await recover('errorpage', '页面命中错误页特征「' + errorHit + '」');
+      if (!recovered || !(await resume(before, 'errorpage'))) {
+        return finish(
+          await conclude(
+            '页面命中错误页特征「' + errorHit + '」，自恢复 ' + recoveries + ' 次仍不可用',
+            'blocked',
+          ),
+        );
+      }
+      continue;
     }
 
     // 1. 便宜的先判：判据全是确定性的，每步都能直接复核，通过就不再调模型
@@ -399,7 +520,29 @@ export async function runGoal(
             promptHash: 'fallback',
           };
         } else {
-          throw error;
+          // 单次模型失败（空内容 / 超时 / 网络）不算整轮失败：消耗一步继续，累计到上限才收尾
+          modelErrors += 1;
+          const message = error instanceof Error ? error.message : String(error);
+          logger.warn(
+            '第 ' +
+              stepIndex +
+              ' 步：模型决策失败（' +
+              message +
+              '），已失败 ' +
+              modelErrors +
+              '/' +
+              MODEL_ERROR_LIMIT +
+              ' 次',
+          );
+          if (modelErrors >= MODEL_ERROR_LIMIT) throw error;
+          history.push({
+            stepIndex,
+            pageSignature: observation.signature,
+            actionKey: 'model-error',
+            nextSignature: observation.signature,
+          });
+          stepIndex += 1;
+          continue;
         }
       }
       if (decision.assessment !== undefined) logger.info('第 ' + stepIndex + ' 步判断：' + decision.assessment);

@@ -145,6 +145,13 @@ function pageTexts(layout: LayoutNode): string[] {
   return texts;
 }
 
+/** 命中错误页特征就返回命中的那条文案；没命中返回 null。目标循环用它决定是否自恢复。 */
+export function pageErrorHit(layout: LayoutNode | null, errorPatterns: string[]): string | null {
+  if (layout === null) return null;
+  const texts = pageTexts(layout);
+  return errorPatterns.find((pattern) => texts.some((text) => text.includes(pattern))) ?? null;
+}
+
 /**
  * 页面到底渲染出来没有。
  *
@@ -156,9 +163,8 @@ function brokenPageReason(observation: Observation, errorPatterns: string[]): st
   if (observation.unstable === true) {
     return '取证期间页面仍在变化（布局树签名不一致）：证据不自洽，不判 pass/fail';
   }
-  const texts = pageTexts(observation.layout);
-  const hit = errorPatterns.find((pattern) => texts.some((text) => text.includes(pattern)));
-  if (hit !== undefined) return '页面疑似未渲染：命中错误页特征「' + hit + '」';
+  const hit = pageErrorHit(observation.layout, errorPatterns);
+  if (hit !== null) return '页面疑似未渲染：命中错误页特征「' + hit + '」';
   return null;
 }
 

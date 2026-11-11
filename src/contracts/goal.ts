@@ -46,6 +46,8 @@ export interface CoverageScope {
   pages: number;
   /** 试过的入口（动作键），最多保留 20 条 */
   actions: string[];
+  /** 本轮出界 / 错误页自恢复次数（docs/05 §3.12）：报告要能看出结论是怎么来的 */
+  recoveries?: number;
 }
 
 export interface CoverageVerdict {

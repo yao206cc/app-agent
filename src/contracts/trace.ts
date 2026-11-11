@@ -21,6 +21,9 @@ export type TraceKind =
   | 'memory.hit'
   | 'memory.write'
   | 'vision.fallback'
+  | 'recover.start'
+  | 'recover.ok'
+  | 'recover.fail'
   | 'run.end';
 
 export interface TraceEvent {

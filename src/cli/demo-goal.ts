@@ -117,8 +117,10 @@ async function main(): Promise<void> {
   const envRequest = readEnvironmentRequest(argv, config.environment);
   const maxSteps = readPositiveInt(argv, 'max-steps', config.goal.maxSteps);
   const maxModelCalls = readPositiveInt(argv, 'max-model-calls', config.goal.maxModelCalls);
-  const wantVision = hasFlag(argv, 'vision') || config.goal.vision;
-  if (wantVision && config.vision.model === undefined) {
+  // 视觉开关优先级：--no-vision > --vision / GOAL_VISION=true > 自动（判据含 visual 且模型配齐）
+  const noVision = hasFlag(argv, 'no-vision');
+  const visionForced = hasFlag(argv, 'vision') || config.goal.vision;
+  if (visionForced && config.vision.model === undefined) {
     throw new Error(
       '--vision 需要 VISION_MODEL_BASE_URL / VISION_MODEL_NAME / VISION_MODEL_API_KEY：请在 .env 里配齐（参考 .env.example）',
     );
@@ -147,6 +149,15 @@ async function main(): Promise<void> {
 
   logger.info('目标：' + goals.length + ' 条（来源 ' + source.kind + '：' + source.ref + '）');
   goals.forEach((goal, index) => logger.info(describeGoal(index, goal)));
+
+  const hasVisualCriteria = goals.some((goal) =>
+    goal.successCriteria.some((criterion) => criterion.kind === 'visual'),
+  );
+  const autoVision = !noVision && !visionForced && hasVisualCriteria && config.vision.model !== undefined;
+  const wantVision = !noVision && (visionForced || autoVision);
+  if (autoVision) {
+    logger.info('判据含视觉项，自动启用视觉判卷（--no-vision 可关；每张图一次调用，成本翻倍）');
+  }
 
   if (hasFlag(argv, 'dry-run')) {
     const dir = join(config.run.runsDir, 'goal-' + Date.now());
@@ -299,6 +310,8 @@ async function main(): Promise<void> {
           errorPatterns: config.judge.errorPatterns,
           maxSteps,
           maxModelCalls,
+          maxRecoveries: config.goal.maxRecoveries,
+          relaunch: () => openApp(device, config.app),
           pagesDir,
           snapshot,
           onStep: (step) => {

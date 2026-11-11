@@ -39,7 +39,7 @@ function describeElement(element: UiElement, index: number): string {
   return (
     index +
     ' | ' +
-    (element.text ?? '(无文案)') +
+    (element.text ?? element.label ?? '(无文案)') +
     ' | ' +
     (element.type ?? '?') +
     ' | ' +
