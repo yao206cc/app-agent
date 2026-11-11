@@ -508,8 +508,9 @@ export async function runGoal(
       } catch (error) {
         if (error instanceof NoCandidateError) {
           // 模型没给出可执行候选：先按「回上一页」兜底一次（每页只兜一次）
+          logger.warn('第 ' + stepIndex + ' 步：' + error.message);
           if (blockedKeys.has(actionKeyOf(BACK_ACTION))) {
-            return finish(await conclude('本页已无新动作（模型没有合规候选，返回也试过）'));
+            return finish(await conclude('本页已无新动作（' + error.message + '；返回也试过）'));
           }
           decision = {
             stepIndex,

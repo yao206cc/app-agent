@@ -194,6 +194,7 @@ export function parseCandidates(
   rawCandidates: unknown,
   options: ParseOptions,
   raw: string,
+  dropped?: string[],
 ): ExploreCandidate[] {
   if (!Array.isArray(rawCandidates)) {
     throw new Error('模型输出缺 candidates 数组：' + raw.slice(0, RAW_PREVIEW));
@@ -201,7 +202,10 @@ export function parseCandidates(
   const byKey = new Map<string, ExploreCandidate>();
   for (const item of rawCandidates) {
     const candidate = toCandidate(item, options);
-    if (candidate === null) continue;
+    if (candidate === null) {
+      dropped?.push(describeDropped(item, options));
+      continue;
+    }
     const key = actionKeyOf(candidate.action);
     const existing = byKey.get(key);
     if (existing === undefined || candidate.score > existing.score) byKey.set(key, candidate);
@@ -209,6 +213,20 @@ export function parseCandidates(
   return [...byKey.values()]
     .sort((left, right) => right.score - left.score)
     .slice(0, MAX_CANDIDATES);
+}
+
+/** 被丢弃的候选长什么样：只写「哪个元素 / 哪个键」，不猜原因（原因在护栏配置里）。 */
+function describeDropped(item: unknown, options: ParseOptions): string {
+  const record = asRecord(item);
+  if (record === null) return '非法候选';
+  const index = record.elementIndex;
+  if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < options.elements.length) {
+    const element = options.elements[index];
+    return 'elementIndex ' + index + '（' + (element.text ?? element.label ?? '无文案') + '）';
+  }
+  if (typeof record.key === 'string') return 'key=' + record.key;
+  if (typeof record.scroll === 'string') return 'scroll=' + record.scroll;
+  return '非法候选';
 }
 
 /** 解析 + 校验模型输出。返回的候选一定都在白名单内、且按分数降序。 */

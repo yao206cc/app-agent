@@ -39,10 +39,13 @@ export function parseGoalDecision(raw: string, options: ParseOptions): ParsedGoa
 
   const goalReached = record.goalReached === true;
   // 声称已达成时允许没有候选；否则必须有能执行的下一步
-  const candidates = parseCandidates(record.candidates ?? [], options, raw);
+  const dropped: string[] = [];
+  const candidates = parseCandidates(record.candidates ?? [], options, raw, dropped);
   if (candidates.length === 0 && !goalReached) {
     throw new NoCandidateError(
-      '模型没给出任何合法候选（白名单：elementIndex / key / scroll；越界、命中禁止文案 / 出界文案、非可点击元素都会被丢弃）',
+      '模型没给出任何合法候选' +
+        (dropped.length === 0 ? '' : '；被丢弃：' + dropped.slice(0, 3).join('、')) +
+        '（白名单：elementIndex / key / scroll；越界、命中禁止文案 / 出界文案、非可点击元素都会被丢弃）',
     );
   }
 
