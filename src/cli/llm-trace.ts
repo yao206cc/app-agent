@@ -87,6 +87,8 @@ export function createLlmTrace(options: LlmTraceOptions): LlmTracer {
   const onCall = (event: InferenceCallEvent): void => {
     const step = options.currentStep?.();
     const stepField = step === undefined ? {} : { step };
+    // 控制台也带上步号：用户要能一眼对上「第几步 → 发了什么 / 回了什么」
+    const stepLabel = step === undefined ? '' : '第 ' + step + ' 步 · ';
     if (event.phase === 'request') {
       const summary = summarize(event.messages);
       trace?.write({
@@ -101,6 +103,7 @@ export function createLlmTrace(options: LlmTraceOptions): LlmTracer {
       if (options.level === 'off') return;
       logger.info(
         '[LLM 请求] ' +
+          stepLabel +
           event.model +
           ' · ' +
           summary.chars +
@@ -124,7 +127,7 @@ export function createLlmTrace(options: LlmTraceOptions): LlmTracer {
         ms: event.ms ?? 0,
         error: event.error ?? '未知错误',
       });
-      logger.error('[LLM 失败] ' + (event.error ?? '未知错误'));
+      logger.error('[LLM 失败] ' + stepLabel + (event.error ?? '未知错误'));
       return;
     }
 
@@ -143,6 +146,7 @@ export function createLlmTrace(options: LlmTraceOptions): LlmTracer {
     if (options.level === 'off') return;
     logger.info(
       '[LLM 回复] ' +
+        stepLabel +
         (event.ms ?? 0) +
         'ms' +
         (event.usage === undefined ? '' : ' · ' + event.usage.totalTokens + ' tokens') +
