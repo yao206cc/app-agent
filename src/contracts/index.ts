@@ -14,6 +14,15 @@ export type {
   ExplorePageRecord,
   ExploreSummary,
 } from './explore.js';
+export type {
+  CoverageReport,
+  CoverageScope,
+  CoverageStatus,
+  CoverageVerdict,
+  GoalDecision,
+  GoalSpec,
+  Requirement,
+} from './goal.js';
 export type { LayoutNode, PageState } from './page-state.js';
 export type { Assertion, VerificationPoint } from './point.js';
 export type { Step } from './step.js';

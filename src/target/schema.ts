@@ -8,8 +8,10 @@
 import type {
   Assertion,
   ElementSelector,
+  GoalSpec,
   PlannedAction,
   Point,
+  Requirement,
   VerificationPoint,
 } from '../contracts/index.js';
 
@@ -158,7 +160,8 @@ export function parseAction(value: unknown, path: string): PlannedAction {
   }
 }
 
-function parseAssertion(value: unknown, path: string): Assertion {
+/** 导出给目标驱动探索用（docs/05 §3.12）：GoalSpec.successCriteria 与定点断言是同一个结构。 */
+export function parseAssertion(value: unknown, path: string): Assertion {
   const raw = asRecord(value, path);
   const kind = asEnum(raw.kind, path + '.kind', ASSERTION_KINDS);
   switch (kind) {
@@ -241,3 +244,93 @@ export function parsePoints(raw: unknown): VerificationPoint[] {
   }
   return points;
 }
+
+const VERIFIABILITY = ['deterministic', 'visual', 'manual'] as const;
+
+function parseStringList(value: unknown, path: string): string[] {
+  return asArray(value, path).map((item, index) => asString(item, path + '[' + index + ']'));
+}
+
+/** 判据至少一条：没有判据的目标无法判定达成，等于让模型自己说了算（docs/07 准则 1）。 */
+function parseCriteria(value: unknown, path: string): Assertion[] {
+  const criteria = asArray(value, path).map((item, index) => parseAssertion(item, path + '[' + index + ']'));
+  if (criteria.length === 0) fail(path, '至少一条判据：没有判据就无法判定目标是否达成');
+  return criteria;
+}
+
+interface GoalBody {
+  objective: string;
+  successCriteria: Assertion[];
+  hints?: string[];
+  forbidden?: string[];
+}
+
+function parseGoalBody(raw: Json, path: string): GoalBody {
+  const body: GoalBody = {
+    objective: asString(raw.objective, path + '.objective'),
+    successCriteria: parseCriteria(raw.successCriteria, path + '.successCriteria'),
+  };
+  if (raw.hints !== undefined) body.hints = parseStringList(raw.hints, path + '.hints');
+  if (raw.forbidden !== undefined) body.forbidden = parseStringList(raw.forbidden, path + '.forbidden');
+  return body;
+}
+
+/**
+ * 一句话目标 → GoalSpec（docs/05 §3.12）。
+ * id 由代码写死：模型自报的 id 没有可追溯价值，还会和 PRD 拆条撞车。
+ */
+export function parseGoalSpec(raw: unknown, ref: string): GoalSpec {
+  const record = asRecord(raw, '目标');
+  const body = parseGoalBody(record, '目标');
+  return { id: 'goal-1', ...body, source: { kind: 'goal', ref } };
+}
+
+export interface RequirementGoals {
+  requirements: Requirement[];
+  goals: GoalSpec[];
+}
+
+/**
+ * PRD 拆条 + 目标（docs/05 §3.12）。
+ *
+ * 一条需求对应一个 GoalSpec；manual 需求不产生目标（只能人工看，不假装能自动判）。
+ * 判据全是 visual 时把 verifiability 降为 visual：口径跟着判据走，报告里不能写「确定性校验」。
+ */
+export function parseRequirementGoals(raw: unknown, ref: string): RequirementGoals {
+  const list = asArray(raw, '需求列表');
+  if (list.length === 0) fail('需求列表', '不许为空数组');
+  const requirements: Requirement[] = [];
+  const goals: GoalSpec[] = [];
+  const seen = new Set<string>();
+
+  list.forEach((item, index) => {
+    const path = '需求[' + index + ']';
+    const record = asRecord(item, path);
+    const id = asString(record.id, path + '.id');
+    if (seen.has(id)) fail(path + '.id', 'id 重复：' + id);
+    seen.add(id);
+
+    const requirement: Requirement = {
+      id,
+      text: asString(record.text, path + '.text'),
+      expectation: asString(record.expectation, path + '.expectation'),
+      priority: asEnum(record.priority, path + '.priority', PRIORITIES),
+      verifiability: asEnum(record.verifiability, path + '.verifiability', VERIFIABILITY),
+    };
+    requirements.push(requirement);
+    if (requirement.verifiability === 'manual') return;
+    if (record.goal === undefined) {
+      fail(path + '.goal', '非 manual 需求必须给 goal（objective + successCriteria）');
+    }
+    const body = parseGoalBody(asRecord(record.goal, path + '.goal'), path + '.goal');
+    const onlyVisual = body.successCriteria.every((criterion) => criterion.kind === 'visual');
+    if (onlyVisual && requirement.verifiability === 'deterministic') requirement.verifiability = 'visual';
+    goals.push({ id, ...body, source: { kind: 'prd', ref } });
+  });
+
+  if (goals.length === 0) {
+    fail('需求列表', '没有任何可探索需求（全是 manual）：这份 PRD 不适合自动覆盖');
+  }
+  return { requirements, goals };
+}
+
