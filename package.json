@@ -16,6 +16,7 @@
     "demo:state": "tsx src/cli/demo-state.ts",
     "demo:login": "tsx src/cli/demo-login.ts",
     "demo:explore": "tsx src/cli/demo-explore.ts",
+    "demo:goal": "tsx src/cli/demo-goal.ts",
     "build": "tsc",
     "lint": "eslint src/",
     "format": "prettier --write src/",

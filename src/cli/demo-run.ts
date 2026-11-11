@@ -369,6 +369,7 @@ async function main(): Promise<void> {
   const preflight = hasFlag(argv, 'no-preflight')
     ? null
     : await runPreflight(device, {
+        bundleName: config.app.bundleName,
         errorPatterns: config.judge.errorPatterns,
         loginMarkers: config.preflight.loginMarkers,
       });

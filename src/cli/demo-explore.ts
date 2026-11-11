@@ -244,6 +244,7 @@ async function main(): Promise<void> {
   logger.info('已启动 ' + config.app.bundleName + '（冷启动）');
 
   const preflight = await runPreflight(device, {
+    bundleName: config.app.bundleName,
     errorPatterns: config.judge.errorPatterns,
     loginMarkers: config.preflight.loginMarkers,
   });

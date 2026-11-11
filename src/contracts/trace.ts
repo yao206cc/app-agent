@@ -15,6 +15,12 @@ export type TraceKind =
   | 'anomaly'
   | 'offapp.enter'
   | 'offapp.exit'
+  | 'goal.start'
+  | 'goal.claim'
+  | 'goal.verdict'
+  | 'memory.hit'
+  | 'memory.write'
+  | 'vision.fallback'
   | 'run.end';
 
 export interface TraceEvent {

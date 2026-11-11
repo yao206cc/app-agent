@@ -14,6 +14,8 @@ import { matchSelector } from '../selector/index.js';
 import type { PreflightRecord } from '../store/index.js';
 
 export interface PreflightOptions {
+  /** 被测应用包名：前台不是它就判 blocked（锁屏 / 启动失败 / 切到别的应用） */
+  bundleName: string;
   /** 页面错误特征（PAGE_ERROR_PATTERNS）：命中即认为页面没渲染出来 */
   errorPatterns: string[];
   /** 登录态特征（LOGIN_MARKERS）：命中即认为未登录 / 登录态失效 */
@@ -49,6 +51,18 @@ export async function runPreflight(
 
   const reasons: string[] = [];
   const advice: string[] = [];
+
+  // 前台校验放在最前：锁屏时 aa start 也返回成功，后面所有检查都会看错页面（2026-11-11 真机）
+  const foreground = await device.foreground();
+  if (foreground === null) {
+    reasons.push('读不到前台应用：设备可能掉线，或系统接口不可用');
+    advice.push('确认 hdc list targets 有 Connected，解锁设备后重跑');
+  } else if (foreground.bundleId !== options.bundleName) {
+    reasons.push(
+      '前台不是被测 App（当前是 ' + foreground.bundleId + '）：设备可能锁屏，或启动失败',
+    );
+    advice.push('解锁设备并确认 ' + options.bundleName + ' 已在前台后重跑');
+  }
 
   const errorHit = firstHit(layout, options.errorPatterns);
   if (errorHit !== null) {

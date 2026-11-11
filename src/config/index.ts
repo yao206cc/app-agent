@@ -90,6 +90,15 @@ export interface AppConfig {
     /** EXPLORE_OFF_APP_DENY_TEXTS：出界期间优先拒绝的文案（属性 / 详细信息 / 编辑…） */
     offAppDenyTexts: string[];
   };
+  /**
+   * 目标驱动探索预算（docs/05 §3.12，阶段 7）。
+   * vision 是开关不是密钥：视觉模型配置在 VISION_MODEL_*，这里只决定允不允许用。
+   */
+  goal: {
+    maxSteps: number;
+    maxModelCalls: number;
+    vision: boolean;
+  };
 }
 
 /**
@@ -129,6 +138,15 @@ const DEFAULT_EXPLORE_MODEL_TIMEOUT_MS = 60000;
 const DEFAULT_EXPLORE_MAX_OFF_APP_STEPS = 4;
 const DEFAULT_EXPLORE_MAX_OFF_APP_TOTAL = 12;
 const DEFAULT_EXPLORE_OFF_APP_MAX_PICKS = 1;
+/**
+ * 目标驱动预算（docs/05 §3.12）：
+ * - 30 步覆盖「首页 → 目标页 → 验证」的常见路径（比好奇心 20 步宽，因为目标更远）
+ * - 模型调用与步数分开计：记忆重放时步数照走、调用为 0
+ * - 视觉默认关：每步一张图成本翻倍，只在 --vision / GOAL_VISION=true 时开
+ */
+const DEFAULT_GOAL_MAX_STEPS = 30;
+const DEFAULT_GOAL_MAX_MODEL_CALLS = 30;
+const DEFAULT_GOAL_VISION = false;
 const DEFAULT_JOYSPACE_CMD = 'o2 launch webcli:joyspace';
 
 function readOptional(env: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -176,6 +194,16 @@ function readInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number 
     throw new Error(key + ' 必须是正整数，当前是「' + raw + '」（参考 .env.example）');
   }
   return value;
+}
+
+/** 读布尔配置：只认 true / false，写错立刻报错（不静默当 false）。 */
+function readBool(env: NodeJS.ProcessEnv, key: string, fallback: boolean): boolean {
+  const raw = readOptional(env, key);
+  if (raw === undefined) return fallback;
+  const value = raw.trim().toLowerCase();
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new Error(key + ' 只能是 true / false，当前是「' + raw + '」（参考 .env.example）');
 }
 
 /** 读枚举配置：写错立刻报错并列出合法值，不静默退回默认值（AGENTS §3.5）。 */
@@ -294,6 +322,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       offAppMaxPicks: readInt(env, 'EXPLORE_OFF_APP_MAX_PICKS', DEFAULT_EXPLORE_OFF_APP_MAX_PICKS),
       offAppAllowTexts: readList(env, 'EXPLORE_OFF_APP_ALLOW_TEXTS'),
       offAppDenyTexts: readList(env, 'EXPLORE_OFF_APP_DENY_TEXTS'),
+    },
+    goal: {
+      maxSteps: readInt(env, 'GOAL_MAX_STEPS', DEFAULT_GOAL_MAX_STEPS),
+      maxModelCalls: readInt(env, 'GOAL_MAX_MODEL_CALLS', DEFAULT_GOAL_MAX_MODEL_CALLS),
+      vision: readBool(env, 'GOAL_VISION', DEFAULT_GOAL_VISION),
     },
   };
 }

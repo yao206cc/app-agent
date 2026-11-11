@@ -5,7 +5,7 @@
  * 阶段 4 只做确定性断言；`log-*` 与 `visual` 没有证据来源，一律判 uncertain，不猜。
  */
 import type { Assertion, LayoutNode, Verdict, VerdictStatus, VerificationPoint } from '../contracts/index.js';
-import { stripCodeFence, type ChatMessage, type InferenceClient } from '../inference/index.js';
+import { extractJsonValue, type ChatMessage, type InferenceClient } from '../inference/index.js';
 import { flatten, matchSelector } from '../selector/index.js';
 
 /** 一次观测（judge 的输入）：只取定点那一步的 observe 证据。 */
@@ -41,6 +41,14 @@ export interface VisionJudge {
   }>;
 }
 
+export interface VisionJudgeOptions {
+  /**
+   * 视觉调用失败时通知调用方（cli 记 trace 的 vision.fallback）。
+   * 失败仍然抛错，由 judgePoint 降级成 uncertain——不许当 pass。
+   */
+  onError?: (reason: string) => void;
+}
+
 /**
  * 视觉结论的置信度：模型判的是「看得见 / 看不见」，不是像素测量，所以不给 1。
  * 确定性断言恒为 1，两者在报告里能一眼区分（docs/09 R12）。
@@ -74,38 +82,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 造一个视觉判卷器。模型输出一律当脏数据：剥围栏 → JSON.parse → 逐字段校验。
  * 任何一步失败都抛错，由 judgePoint 降级成 uncertain，**不许当 pass**。
  */
-export function createVisionJudge(client: InferenceClient): VisionJudge {
+export function createVisionJudge(
+  client: InferenceClient,
+  options: VisionJudgeOptions = {},
+): VisionJudge {
   return {
     async verify(input) {
-      const messages: ChatMessage[] = [
-        { role: 'system', content: VISION_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: '判断条件：' + input.prompt + '\n期望：' + input.expected },
-            { type: 'image', mimeType: 'image/png', data: input.screenshot },
-          ],
-        },
-      ];
-      const answer = await client.complete(messages, {
-        maxTokens: VISION_MAX_TOKENS,
-        timeoutMs: VISION_TIMEOUT_MS,
-      });
-      const json = stripCodeFence(answer);
-      let raw: unknown;
       try {
-        raw = JSON.parse(json);
+        const messages: ChatMessage[] = [
+          { role: 'system', content: VISION_SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '判断条件：' + input.prompt + '\n期望：' + input.expected },
+              { type: 'image', mimeType: 'image/png', data: input.screenshot },
+            ],
+          },
+        ];
+        const answer = await client.complete(messages, {
+          maxTokens: VISION_MAX_TOKENS,
+          timeoutMs: VISION_TIMEOUT_MS,
+        });
+        const json = extractJsonValue(answer);
+        let raw: unknown;
+        try {
+          raw = JSON.parse(json);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error('视觉模型返回的不是合法 JSON（' + reason + '）：' + json.slice(0, 200));
+        }
+        if (!isRecord(raw) || typeof raw.pass !== 'boolean') {
+          throw new Error('视觉模型返回缺少布尔字段 pass：' + json.slice(0, 200));
+        }
+        if (typeof raw.reason !== 'string' || raw.reason.trim() === '') {
+          throw new Error('视觉模型返回缺少 reason：' + json.slice(0, 200));
+        }
+        return { pass: raw.pass, reason: raw.reason.trim(), confidence: VISION_CONFIDENCE };
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error('视觉模型返回的不是合法 JSON（' + reason + '）：' + json.slice(0, 200));
+        options.onError?.(error instanceof Error ? error.message : String(error));
+        throw error;
       }
-      if (!isRecord(raw) || typeof raw.pass !== 'boolean') {
-        throw new Error('视觉模型返回缺少布尔字段 pass：' + json.slice(0, 200));
-      }
-      if (typeof raw.reason !== 'string' || raw.reason.trim() === '') {
-        throw new Error('视觉模型返回缺少 reason：' + json.slice(0, 200));
-      }
-      return { pass: raw.pass, reason: raw.reason.trim(), confidence: VISION_CONFIDENCE };
     },
   };
 }
