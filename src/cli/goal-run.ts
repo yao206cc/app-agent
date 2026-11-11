@@ -6,7 +6,7 @@
  *
  * 本文件在 cli 层：它要同时碰 device、store、judge、explore，只有应用层允许（docs/04 §4.1）。
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   CoverageScope,
@@ -91,8 +91,15 @@ export interface GoalRunResult {
 }
 
 type ExecutedStep =
-  | { ok: true; next: ExploreObservation; artifacts: StepArtifacts }
+  | { ok: true; next: ExploreObservation; artifacts: StepArtifacts; screenshot?: Buffer }
   | { ok: false; error: string };
+
+/** 取证产物 + 截图字节：visual 断言要字节，不给就只能判 uncertain。 */
+interface PageEvidence {
+  screenshotPath: string;
+  layoutPath: string | null;
+  screenshot?: Buffer;
+}
 
 async function observe(device: DevicePort): Promise<ExploreObservation> {
   const layout = await device.layout();
@@ -145,20 +152,21 @@ async function capturePageEvidence(
   device: DevicePort,
   pagesDir: string,
   observation: ExploreObservation,
-): Promise<{ screenshotPath: string; layoutPath: string | null }> {
+): Promise<PageEvidence> {
   await mkdir(pagesDir, { recursive: true });
   const screenshotPath = join(pagesDir, 'page-' + observation.signature.slice(0, 8) + '.png');
-  await writeFile(screenshotPath, await device.screenshot());
-  if (observation.layout === null) return { screenshotPath, layoutPath: null };
+  const screenshot = await device.screenshot();
+  await writeFile(screenshotPath, screenshot);
+  if (observation.layout === null) return { screenshotPath, layoutPath: null, screenshot };
   const layoutPath = join(pagesDir, 'page-' + observation.signature.slice(0, 8) + '.json');
   await writeFile(layoutPath, JSON.stringify(observation.layout, null, 2), 'utf8');
-  return { screenshotPath, layoutPath };
+  return { screenshotPath, layoutPath, screenshot };
 }
 
 function observationOf(
   observation: ExploreObservation,
   stepIndex: number,
-  evidence: { screenshotPath: string; layoutPath: string | null },
+  evidence: PageEvidence,
   unstable = false,
 ): Observation {
   const result: Observation = {
@@ -167,6 +175,7 @@ function observationOf(
     layoutPath: evidence.layoutPath,
     layout: observation.layout,
   };
+  if (evidence.screenshot !== undefined) result.screenshot = evidence.screenshot;
   if (unstable) result.unstable = true;
   return result;
 }
@@ -208,6 +217,8 @@ export async function runGoal(
 
   let stepIndex = 1;
   let modelCalls = 0;
+  /** 上一次「声称已达成」被 judge 否决的原因：喂回下一轮，避免原地重复声称 */
+  let claimRejection: string | undefined;
   let observation = await observe(device);
   if (observation.layout === null) {
     return {
@@ -248,10 +259,20 @@ export async function runGoal(
     return judgeGoal(input, vision);
   };
 
-  /** 预算耗尽 / 走不动时的收尾：仍然让 judge 出结论，只在它判不了时补一句原因。 */
-  const conclude = async (reason: string): Promise<CoverageVerdict> => {
+  /**
+   * 预算耗尽 / 走不动时的收尾：仍然让 judge 出结论，只在它判不了时补一句原因。
+   * fallback='blocked' 用于「环境不允许继续」（离开 App / 拿不到布局树）：
+   * 这时 judge 的 not-found 不能当结论，否则会把「到不了」写成「没找到」。
+   */
+  const conclude = async (
+    reason: string,
+    fallback: 'not-found' | 'blocked' = 'not-found',
+  ): Promise<CoverageVerdict> => {
     const verdict = await judgeNow();
     if (verdict.status === 'verified' || verdict.status === 'blocked') return verdict;
+    if (fallback === 'blocked') {
+      return { ...verdict, status: 'blocked', reason: reason + '；' + verdict.reason };
+    }
     verdict.reason = reason + '；' + verdict.reason;
     return verdict;
   };
@@ -282,6 +303,7 @@ export async function runGoal(
       return finish(
         await conclude(
           '探索期间离开了被测 App（当前 ' + foreground.bundleId + '）：目标模式不走出界子流程，解锁 / 回前台后重跑',
+          'blocked',
         ),
       );
     }
@@ -341,6 +363,15 @@ export async function runGoal(
       // 调用已经发生：先计数，再解析；解析失败也要算一次预算
       modelCalls += 1;
       try {
+        const hints =
+          claimRejection === undefined
+            ? memoryHints
+            : [
+                ...memoryHints,
+                '上一次声称已达成被 judge 否决：' +
+                  claimRejection +
+                  '；不要重复声称，继续找能补齐判据的入口',
+              ];
         decision = await decideGoalStep(
           decider,
           {
@@ -349,7 +380,7 @@ export async function runGoal(
             history,
             tried: [...blockedKeys],
             goal,
-            memoryHints,
+            memoryHints: hints,
           },
           blockedKeys,
         );
@@ -382,6 +413,20 @@ export async function runGoal(
           detail: accepted ? 'judge 认可：' + claim.reason : 'judge 不认可：' + claim.reason,
         });
         if (accepted) return finish(claim);
+        // 否决后不按 back：模型说的是「不用再点」，按 back 只会把 App 退到后台。
+        // 把否决原因喂回下一轮（消耗一步）；如果模型同时给了候选，就继续执行候选。
+        claimRejection = claim.reason;
+        logger.warn('第 ' + stepIndex + ' 步：模型声称已达成，judge 不认可：' + claim.reason);
+        if (decision.chosen === undefined) {
+          history.push({
+            stepIndex,
+            pageSignature: observation.signature,
+            actionKey: 'claim-rejected',
+            nextSignature: observation.signature,
+          });
+          stepIndex += 1;
+          continue;
+        }
       }
     }
 
@@ -409,7 +454,7 @@ export async function runGoal(
       stepIndex += 1;
       observation = await observe(device);
       if (observation.layout === null) {
-        return finish(await conclude('动作失败后拿不到布局树'));
+        return finish(await conclude('动作失败后拿不到布局树', 'blocked'));
       }
       evidence = await capturePageEvidence(device, deps.pagesDir, observation);
       continue;
@@ -438,6 +483,7 @@ export async function runGoal(
     evidence = {
       screenshotPath: executed.artifacts.screenshotPath,
       layoutPath: executed.artifacts.layoutPath,
+      ...(executed.screenshot === undefined ? {} : { screenshot: executed.screenshot }),
     };
     stepIndex += 1;
 
@@ -464,7 +510,15 @@ async function executeStep(
   if (!stepResult.ok) return { ok: false, error: stepResult.error ?? '未知错误' };
   if (stepResult.artifacts === undefined) return { ok: false, error: '没有取证产物' };
   const next = await observe(deps.device);
-  return { ok: true, next, artifacts: stepResult.artifacts };
+  // 只有开了视觉才读字节：纯确定性目标不需要为每步多读一次磁盘
+  const screenshot =
+    deps.vision === undefined ? undefined : await readFile(stepResult.artifacts.screenshotPath);
+  return {
+    ok: true,
+    next,
+    artifacts: stepResult.artifacts,
+    ...(screenshot === undefined ? {} : { screenshot }),
+  };
 }
 
 
