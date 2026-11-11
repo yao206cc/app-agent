@@ -64,6 +64,18 @@ export interface CoverageVerdict {
   verdicts?: Verdict[];
 }
 
+/**
+ * 需求级覆盖：PRD 里每条需求都要有结论，manual 需求也不许静默消失。
+ * 状态按子目标聚合，口径见 docs/05 §3.12。
+ */
+export interface RequirementCoverage {
+  requirementId: string;
+  status: CoverageStatus;
+  /** 该需求拆出的目标；manual 需求为空数组 */
+  goalIds: string[];
+  reason: string;
+}
+
 /** 一轮覆盖探索的汇总，落盘 coverage.json。 */
 export interface CoverageReport {
   runId: string;
@@ -73,6 +85,10 @@ export interface CoverageReport {
   netEnv?: string;
   source: { kind: 'goal' | 'prd'; ref: string };
   goals: CoverageVerdict[];
+  /** PRD 拆条原文：报告要能回答「哪条需求是什么结论」，而不只是列目标 */
+  requirements?: Requirement[];
+  /** 需求级矩阵：与 requirements 一一对应（manual 需求也在内） */
+  requirementCoverage?: RequirementCoverage[];
 }
 
 /** 一次目标驱动决策，落盘 goal-decision-<step>.json。 */

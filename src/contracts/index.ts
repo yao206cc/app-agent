@@ -22,6 +22,7 @@ export type {
   GoalDecision,
   GoalSpec,
   Requirement,
+  RequirementCoverage,
 } from './goal.js';
 export type { LayoutNode, PageState } from './page-state.js';
 export type { Assertion, VerificationPoint } from './point.js';

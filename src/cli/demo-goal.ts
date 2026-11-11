@@ -236,6 +236,7 @@ async function main(): Promise<void> {
       bundleName: config.app.bundleName,
       source: { kind: source.kind, ref: source.ref },
       goals: blockedVerdicts(goals, '前置检查未通过：' + preflight.reasons.join('；')),
+      requirements,
     });
     await store.saveCoverage(run, report);
     trace.write({ kind: 'run.end', ok: false, detail: 'preflight 未通过' });
@@ -363,6 +364,7 @@ async function main(): Promise<void> {
         ...(netEnv === undefined ? {} : { netEnv }),
         source: { kind: source.kind, ref: source.ref },
         goals: verdicts,
+        requirements,
       }),
     );
   }
@@ -373,6 +375,7 @@ async function main(): Promise<void> {
     ...(netEnv === undefined ? {} : { netEnv }),
     source: { kind: source.kind, ref: source.ref },
     goals: verdicts,
+    requirements,
   });
   const coveragePath = await store.saveCoverage(run, report);
   trace.write({ kind: 'run.end', ok: true, detail: 'goals=' + verdicts.length });

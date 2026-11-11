@@ -4,7 +4,13 @@
  * 只做投影：结论由 judge 产出，这里只负责落盘形状与控制台排版。
  * 文案铁律：not-found 只能写「在 N 个页面 / M 条路径内没找到」，不许写「功能没做」（docs/09 R22）。
  */
-import type { CoverageReport, CoverageStatus, CoverageVerdict } from '../contracts/index.js';
+import type {
+  CoverageReport,
+  CoverageStatus,
+  CoverageVerdict,
+  Requirement,
+  RequirementCoverage,
+} from '../contracts/index.js';
 import { coverageLabel } from '../judge/coverage.js';
 import { logger } from '../logger/index.js';
 
@@ -16,6 +22,8 @@ export interface CoverageReportInput {
   netEnv?: string;
   source: { kind: 'goal' | 'prd'; ref: string };
   goals: CoverageVerdict[];
+  /** PRD 拆条结果：给了就同时产出需求级矩阵（manual 需求也不丢） */
+  requirements?: Requirement[];
 }
 
 export function buildCoverageReport(input: CoverageReportInput): CoverageReport {
@@ -27,7 +35,56 @@ export function buildCoverageReport(input: CoverageReportInput): CoverageReport 
     goals: input.goals,
   };
   if (input.netEnv !== undefined) report.netEnv = input.netEnv;
+  if (input.requirements !== undefined && input.requirements.length > 0) {
+    report.requirements = input.requirements;
+    report.requirementCoverage = buildRequirementCoverage(input.requirements, input.goals);
+  }
   return report;
+}
+
+/** 子目标状态聚合成需求状态：全部 verified 才算 verified，其余按最坏情况收敛。 */
+function aggregateStatus(statuses: CoverageStatus[]): CoverageStatus {
+  if (statuses.every((status) => status === 'verified')) return 'verified';
+  if (statuses.includes('blocked')) return 'blocked';
+  if (statuses.includes('not-found')) return 'not-found';
+  return 'uncertain';
+}
+
+/**
+ * 每条 PRD 需求都要有一行结论：
+ * - manual：没有目标，固定 uncertain（需人工判断），不许静默消失
+ * - 非 manual 但没拆出目标：blocked（拆条缺失）
+ * - 有目标：按子目标状态聚合
+ */
+function buildRequirementCoverage(
+  requirements: Requirement[],
+  goals: CoverageVerdict[],
+): RequirementCoverage[] {
+  return requirements.map((requirement) => {
+    const matched = goals.filter((goal) => goal.requirementId === requirement.id);
+    if (matched.length === 0) {
+      if (requirement.verifiability === 'manual') {
+        return {
+          requirementId: requirement.id,
+          status: 'uncertain',
+          goalIds: [],
+          reason: 'PRD 标为 manual：需人工判断',
+        };
+      }
+      return {
+        requirementId: requirement.id,
+        status: 'blocked',
+        goalIds: [],
+        reason: '未生成可探索目标（拆条缺失）',
+      };
+    }
+    return {
+      requirementId: requirement.id,
+      status: aggregateStatus(matched.map((goal) => goal.status)),
+      goalIds: matched.map((goal) => goal.goalId),
+      reason: matched.map((goal) => goal.goalId + '=' + goal.status).join(' / '),
+    };
+  });
 }
 
 function countOf(goals: CoverageVerdict[], status: CoverageStatus): number {
@@ -66,5 +123,31 @@ export function printCoverage(report: CoverageReport): void {
     ' / ',
   );
   logger.info('汇总：' + summary);
+
+  const matrix = report.requirementCoverage;
+  if (matrix === undefined || matrix.length === 0) return;
+  const byId = new Map((report.requirements ?? []).map((requirement) => [requirement.id, requirement]));
+  logger.info('需求覆盖：' + matrix.length + ' 条（每条 PRD 需求都有结论，manual 不静默丢）');
+  matrix.forEach((row, index) => {
+    const requirement = byId.get(row.requirementId);
+    const meta =
+      requirement === undefined
+        ? ''
+        : ' · ' + requirement.priority + ' · ' + requirement.verifiability;
+    logger.info(
+      '  ' +
+        (index + 1) +
+        '. [' +
+        coverageLabel(row.status) +
+        '] ' +
+        row.requirementId +
+        meta +
+        ' · 目标 ' +
+        row.goalIds.length +
+        ' 条',
+    );
+    if (requirement !== undefined) logger.info('     需求：' + requirement.expectation);
+    logger.info('     原因：' + row.reason);
+  });
 }
 
