@@ -232,3 +232,47 @@ export function stripCodeFence(text: string): string {
   if (firstBreak === -1 || lastFence <= firstBreak) return trimmed;
   return trimmed.slice(firstBreak + 1, lastFence).trim();
 }
+
+/**
+ * 从模型输出里取第一个完整的 JSON 值（对象或数组）。
+ *
+ * 实测模型会在 JSON 后面多写一段解释（或两个 JSON 粘连），直接 JSON.parse 会报
+ * 「Unexpected non-whitespace character after JSON」。这里按括号配对截出第一个值，
+ * 前后多余文字丢掉；截不出来就原样返回，让 JSON.parse 报出可定位的错误。
+ */
+export function extractJsonValue(text: string): string {
+  const stripped = stripCodeFence(text);
+  const objectStart = stripped.indexOf('{');
+  const arrayStart = stripped.indexOf('[');
+  let start = -1;
+  if (objectStart === -1) start = arrayStart;
+  else if (arrayStart === -1) start = objectStart;
+  else start = Math.min(objectStart, arrayStart);
+  if (start === -1) return stripped;
+
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < stripped.length; index += 1) {
+    const char = stripped[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{' || char === '[') {
+      stack.push(char);
+      continue;
+    }
+    if (char !== '}' && char !== ']') continue;
+    const open = stack.pop();
+    if ((char === '}' && open !== '{') || (char === ']' && open !== '[')) return stripped;
+    if (stack.length === 0) return stripped.slice(start, index + 1);
+  }
+  return stripped;
+}
