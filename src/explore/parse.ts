@@ -127,8 +127,9 @@ function toAction(record: Record<string, unknown>, options: ParseOptions): Plann
     if (options.offApp !== undefined) return offAppAction(element, options.offApp);
     return elementAction(element);
   }
-  // scroll 先判：模型常把它写成 {"key":"scroll","scroll":"down"}，key 只是动作名
-  const scroll = record.scroll;
+  // scroll 先判：模型常把它写成 {"key":"scroll","scroll":"down"}，key 只是动作名；
+  // 方向字段也见过 direction / value 两种写法，能认出 up/down 就归一化
+  const scroll = record.scroll ?? record.direction ?? record.value;
   if (typeof scroll === 'string') {
     // 出界期间不许滚动浏览：翻相册就是「无节制处理内容」的入口
     if (options.offApp !== undefined) return null;
