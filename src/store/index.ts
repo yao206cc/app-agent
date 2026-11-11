@@ -12,10 +12,12 @@ import type {
   ExploreSummary,
   LayoutNode,
 } from '../contracts/index.js';
+import { TraceWriter } from './trace.js';
 
 /** 知识库读写也归 store（docs/04 §4.1：记忆 → store）；这里只转出去，调用方不必知道它在哪个文件。 */
 export { StateStore, StateSchemaError, parseStateFile } from './states.js';
 export type { DataStateEntry, DataStateHow, StateFile } from './states.js';
+export { TraceWriter } from './trace.js';
 
 export interface StepArtifacts {
   index: number;
@@ -146,6 +148,11 @@ export class FileStore {
     await mkdir(join(this.runsDir, record.runId), { recursive: true });
     await this.writeRun(record);
     return record;
+  }
+
+  /** 运行日志出口（docs/05 §3.10）：`data/runs/<runId>/trace.jsonl`，只追加。 */
+  createTrace(run: RunRecord): TraceWriter {
+    return new TraceWriter(join(this.runsDir, run.runId, 'trace.jsonl'));
   }
 
   async saveStep(run: RunRecord, input: SaveStepInput): Promise<StepArtifacts> {
