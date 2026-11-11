@@ -4,12 +4,14 @@
  * 目录：`<memoryDir>/<bundleName>/<netEnv>/`，三个文件各管一件事：
  *   pages.json     页面指纹 → 标题 / 访问次数（跨轮知道「去过哪些页」）
  *   dead-ends.json 动作键 → 为什么走死（决策时跳过）
- *   goals.json     目标 hash → 成功路径（同目标第二轮直接重放）
+ *   goals.json     目标 hash → 成功路径（同目标第二轮逐步重放）
  *
  * 边界：
  * - 只写「达成」的路径；失败只写 dead-ends，防止把失败当经验
  * - 按包名 + 环境分文件：换环境 / 换 App 不串味
  * - 只影响「先试哪条路」，不改变判据（判据仍由 successCriteria 决定）
+ * - 不存截图 / 布局树 / 结论：截图按 runId 在 data/runs/，结论每轮由 judge 重判
+ * - 重放逐步校验 nextSignature：对不上就从断点退回模型，不整条硬套（docs/09 R28）
  *
  * store 只存取、不解释（docs/04 §4.1）：action 原样落盘，执行前由 cli 用
  * target 的 parseAction 校验；本文件不 import target。
@@ -26,18 +28,36 @@ export interface MemoryPage {
   visits: number;
 }
 
+/** 死路的类别（闭集，docs/05 §3.11）：guard-blocked 语义是「到不了」，不参与候选过滤。 */
+export type MemoryDeadEndKind = 'no-change' | 'off-app' | 'error' | 'guard-blocked' | 'unknown';
+
 export interface MemoryDeadEnd {
+  /** 老数据没有这个字段，读的时候按 unknown 处理 */
+  kind: MemoryDeadEndKind;
   reason: string;
   pageSignature: string;
   seenAt: string;
   count: number;
 }
 
+/** 一步的结果：只记「页面变了 / 没变」，不记判据结论。 */
+export type MemoryStepResult = 'ok' | 'no-change';
+
 export interface MemoryGoalStep {
   /** 执行这个动作前的页面指纹：指纹不一致就不重放 */
   pageSignature: string;
   /** 动作原样落盘；store 不解释，执行前由 cli 用 target 的 parseAction 校验 */
   action: unknown;
+  /** 执行后到达的页面指纹：重放时逐步校验，不一致就从断点退回模型 */
+  nextSignature?: string;
+  /** 动作键（tapText:结算 / scroll:down）：与 dead-ends 同键，便于对账 */
+  actionKey?: string;
+  /** 这一步当时的结果：ok（页面变了）/ no-change（页面没变） */
+  result?: MemoryStepResult;
+  /** 执行后页面的标题（没有标题就不写）：让记忆单独可读，不用回查 pages.json */
+  observed?: string;
+  /** 模型当时的理由：只读，不参与决策（防止旧理由污染新判断） */
+  why?: string;
 }
 
 export interface MemoryGoal {
@@ -60,6 +80,16 @@ export const MEMORY_FILES = {
   deadEnds: 'dead-ends.json',
   goals: 'goals.json',
 } as const;
+
+const DEAD_END_KINDS: readonly MemoryDeadEndKind[] = [
+  'no-change',
+  'off-app',
+  'error',
+  'guard-blocked',
+  'unknown',
+];
+
+const STEP_RESULTS: readonly MemoryStepResult[] = ['ok', 'no-change'];
 
 /** 死路键：同一页面上的同一个动作。 */
 export function deadEndKey(pageSignature: string, actionKey: string): string {
@@ -94,6 +124,34 @@ function asNumber(value: unknown, path: string): number {
   return value;
 }
 
+function isDeadEndKind(value: string): value is MemoryDeadEndKind {
+  return (DEAD_END_KINDS as readonly string[]).includes(value);
+}
+
+/** 老数据没有 kind：按 unknown 处理，下次写回时补上（不因为升级丢经验）。 */
+function asDeadEndKind(value: unknown, path: string): MemoryDeadEndKind {
+  if (value === undefined) return 'unknown';
+  if (typeof value !== 'string' || !isDeadEndKind(value)) {
+    throw new Error(
+      '记忆文件字段不认识（' + path + ' 必须是 ' + DEAD_END_KINDS.join(' / ') + '）：删掉它重跑',
+    );
+  }
+  return value;
+}
+
+function isStepResult(value: string): value is MemoryStepResult {
+  return (STEP_RESULTS as readonly string[]).includes(value);
+}
+
+function asStepResult(value: unknown, path: string): MemoryStepResult {
+  if (typeof value !== 'string' || !isStepResult(value)) {
+    throw new Error(
+      '记忆文件字段不认识（' + path + ' 必须是 ' + STEP_RESULTS.join(' / ') + '）：删掉它重跑',
+    );
+  }
+  return value;
+}
+
 function parsePages(raw: unknown): Record<string, MemoryPage> {
   const record = asRecord(raw, MEMORY_FILES.pages);
   const pages: Record<string, MemoryPage> = {};
@@ -118,6 +176,7 @@ function parseDeadEnds(raw: unknown): Record<string, MemoryDeadEnd> {
   for (const [key, value] of Object.entries(record)) {
     const item = asRecord(value, MEMORY_FILES.deadEnds + '.' + key);
     deadEnds[key] = {
+      kind: asDeadEndKind(item.kind, MEMORY_FILES.deadEnds + '.' + key + '.kind'),
       reason: asString(item.reason, MEMORY_FILES.deadEnds + '.' + key + '.reason'),
       pageSignature: asString(item.pageSignature, MEMORY_FILES.deadEnds + '.' + key + '.pageSignature'),
       seenAt: asString(item.seenAt, MEMORY_FILES.deadEnds + '.' + key + '.seenAt'),
@@ -139,14 +198,29 @@ function parseGoals(raw: unknown): Record<string, MemoryGoal> {
     const item = asRecord(value, path);
     if (!Array.isArray(item.path)) throw new Error('记忆文件缺字段（' + path + '.path）：删掉它重跑');
     const steps: MemoryGoalStep[] = item.path.map((step, index) => {
-      const entry = asRecord(step, path + '.path[' + index + ']');
+      const stepPath = path + '.path[' + index + ']';
+      const entry = asRecord(step, stepPath);
       if (!isRecord(entry.action)) {
-        throw new Error('记忆文件缺字段（' + path + '.path[' + index + '].action）：删掉它重跑');
+        throw new Error('记忆文件缺字段（' + stepPath + '.action）：删掉它重跑');
       }
-      return {
-        pageSignature: asString(entry.pageSignature, path + '.path[' + index + '].pageSignature'),
+      const parsed: MemoryGoalStep = {
+        pageSignature: asString(entry.pageSignature, stepPath + '.pageSignature'),
         action: entry.action,
       };
+      if (entry.nextSignature !== undefined) {
+        parsed.nextSignature = asString(entry.nextSignature, stepPath + '.nextSignature');
+      }
+      if (entry.actionKey !== undefined) {
+        parsed.actionKey = asString(entry.actionKey, stepPath + '.actionKey');
+      }
+      if (entry.result !== undefined) {
+        parsed.result = asStepResult(entry.result, stepPath + '.result');
+      }
+      if (entry.observed !== undefined) {
+        parsed.observed = asString(entry.observed, stepPath + '.observed');
+      }
+      if (entry.why !== undefined) parsed.why = asString(entry.why, stepPath + '.why');
+      return parsed;
     });
     if (!Array.isArray(item.evidence)) throw new Error('记忆文件缺字段（' + path + '.evidence）：删掉它重跑');
     goals[key] = {

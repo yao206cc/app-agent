@@ -35,6 +35,7 @@ import {
   deadEndKey,
   goalKey,
   type FileStore,
+  type MemoryDeadEndKind,
   type MemoryGoalStep,
   type MemorySnapshot,
   type RunRecord,
@@ -49,6 +50,8 @@ const INTENT_PREFIX = '目标：';
 const BACK_ACTION: PlannedAction = { type: 'key', code: 'back' };
 /** 页面标题最多取多少字：只做标签，不做断言。 */
 const TITLE_MAX_CHARS = 20;
+/** 记忆里保留的模型理由上限：够看懂「为什么走这步」，又不让 goals.json 膨胀。 */
+const WHY_MAX_CHARS = 200;
 /** 标题必须像人话：至少含一个字母 / 数字 / 汉字（过滤图标字形、零宽字符）。 */
 const TITLE_VISIBLE = /[\p{L}\p{N}]/u;
 /** 文件名不是标题：H5 页面偶尔把图片名当文案吐出来。 */
@@ -93,6 +96,7 @@ export interface GoalDeadEnd {
   key: string;
   pageSignature: string;
   actionKey: string;
+  kind: MemoryDeadEndKind;
   reason: string;
 }
 
@@ -215,14 +219,33 @@ function tryParseAction(raw: unknown): PlannedAction | null {
   }
 }
 
-/** 当前页面的死路动作键：决策时直接跳过（跨轮经验）。 */
+/**
+ * 当前页面的死路动作键：决策时直接跳过（跨轮经验）。
+ * `guard-blocked` 不算「走死」——它的语义是「到不了」，过滤掉会让下一轮
+ * 不再提这个入口，结论从 blocked 掉回 not-found（docs/05 §3.11）。
+ */
 function deadActionKeys(snapshot: MemorySnapshot, signature: string): string[] {
   const keys: string[] = [];
   for (const [key, entry] of Object.entries(snapshot.deadEnds)) {
     if (entry.pageSignature !== signature) continue;
+    if (entry.kind === 'guard-blocked') continue;
     const index = key.indexOf('|');
     if (index === -1) continue;
     keys.push(key.slice(index + 1));
+  }
+  return keys;
+}
+
+/** 本页被护栏挡过的入口：只做提示，不参与候选过滤（docs/05 §3.11）。 */
+function guardBlockedHints(snapshot: MemorySnapshot, signature: string): string[] {
+  const keys: string[] = [];
+  for (const [key, entry] of Object.entries(snapshot.deadEnds)) {
+    if (entry.pageSignature !== signature || entry.kind !== 'guard-blocked') continue;
+    const index = key.indexOf('|');
+    if (index === -1) continue;
+    const actionKey = key.slice(index + 1);
+    // 提示里给人话：tapText:去结算(99+) → 去结算(99+)
+    keys.push(actionKey.startsWith('tapText:') ? actionKey.slice('tapText:'.length) : actionKey);
   }
   return keys;
 }
@@ -321,8 +344,12 @@ export async function runGoal(
     // 期间有入口被安全护栏挡住：到不了不等于没实现，最终结论升级为 blocked（docs/05 §3.12）
     const guarded = fallback === 'not-found' && guardBlockedNote !== undefined;
     if (fallback === 'blocked' || guarded) {
-      const extra = guarded ? '；有入口被安全护栏挡住（到不了，不等于没实现）：' + guardBlockedNote : '';
-      return { ...verdict, status: 'blocked', reason: reason + extra + '；' + verdict.reason };
+      // 主因只写一句，其余触发条件进 details：三个原因拼成一句话会被读成「同时成立」（docs/05 §3.12）
+      const main = guarded ? '有入口被安全护栏挡住（到不了，不等于没实现）' : reason;
+      const details = guarded
+        ? [reason, '护栏拦截：' + guardBlockedNote, verdict.reason]
+        : [verdict.reason];
+      return { ...verdict, status: 'blocked', reason: main, details };
     }
     verdict.reason = reason + '；' + verdict.reason;
     return verdict;
@@ -411,9 +438,15 @@ export async function runGoal(
   const memoryPath = snapshot.goals[goalKey(goal.objective)]?.path ?? [];
   let memoryIndex = 0;
   let replayActive = memoryPath.length > 0;
+  /** 重放时沿用记忆里的原始理由：不把「记忆重放」写回 why，否则记忆会自我覆盖 */
+  let replayWhy: string | undefined;
   const memoryHints: string[] = [];
   if (replayActive) {
-    memoryHints.push('记忆里有上次达成的 ' + memoryPath.length + ' 步路径，页面指纹一致时优先按它走');
+    memoryHints.push(
+      '记忆里有上次达成的 ' +
+        memoryPath.length +
+        ' 步路径，页面指纹一致时优先按它走（每步会校验到达页面，不一致就交回你决策）',
+    );
   }
 
   for (;;) {
@@ -428,6 +461,7 @@ export async function runGoal(
           key: deadEndKey(last.pageSignature, last.actionKey),
           pageSignature: last.pageSignature,
           actionKey: last.actionKey,
+          kind: 'off-app',
           reason: '动作把 App 切到了 ' + foreground.bundleId,
         });
       }
@@ -499,6 +533,7 @@ export async function runGoal(
             promptHash: 'memory',
             fromMemory: true,
           };
+          replayWhy = memoryStep.why;
           memoryIndex += 1;
           trace.write({
             kind: 'memory.hit',
@@ -533,11 +568,16 @@ export async function runGoal(
           if (count < SCROLL_REPEAT_LIMIT) blockedKeys.delete(key);
         }
       }
+      // 记忆里本页被护栏挡过的入口：只做提示，不参与候选过滤（docs/05 §3.11）
+      const guardedBefore = guardBlockedHints(snapshot, observation.signature);
       // 调用已经发生：先计数，再解析；解析失败也要算一次预算
       modelCalls += 1;
       try {
         const hints = [
           ...memoryHints,
+          ...(guardedBefore.length === 0
+            ? []
+            : ['本页这些入口被安全护栏挡住过（到不了，别再试）：' + guardedBefore.join('、')]),
           ...(noProgressScrolls >= SCROLL_NO_PROGRESS_LIMIT
             ? ['连续 ' + noProgressScrolls + ' 次滚动页面没有变化，可能已经到底：不要再滚，换入口或收尾']
             : []),
@@ -592,7 +632,19 @@ export async function runGoal(
           }
           // 模型没给出可执行候选：先按「回上一页」兜底一次（每页只兜一次）
           logger.warn('第 ' + stepIndex + ' 步：' + error.message);
-          if (error.guardBlocked) guardBlockedNote = error.message;
+          if (error.guardBlocked) {
+            guardBlockedNote = error.message;
+            // 记进死路（kind=guard-blocked）：只做提示与报告，不参与候选过滤（docs/05 §3.11）
+            for (const blockedKey of error.blockedKeys) {
+              deadEnds.push({
+                key: deadEndKey(observation.signature, blockedKey),
+                pageSignature: observation.signature,
+                actionKey: blockedKey,
+                kind: 'guard-blocked',
+                reason: '入口被安全护栏挡住（EXPLORE_BLOCK_TEXTS / EXPLORE_EXIT_TEXTS）',
+              });
+            }
+          }
           if (blockedKeys.has(actionKeyOf(BACK_ACTION))) {
             const reason = '本页已无新动作（' + error.message + '；返回也试过）';
             // 入口存在但被安全护栏挡住 = 到不了，不能写成「没找到」（docs/05 §3.12）
@@ -684,8 +736,18 @@ export async function runGoal(
         key: deadEndKey(observation.signature, actionKey),
         pageSignature: observation.signature,
         actionKey,
+        kind: 'error',
         reason: '动作执行失败：' + executed.error,
       });
+      // 记忆里的动作执行失败：这条路径已不可信，停止重放（不带着错位下标继续走）
+      if (decision.fromMemory === true) {
+        replayActive = false;
+        trace.write({
+          kind: 'memory.miss',
+          step: stepIndex,
+          detail: '记忆第 ' + memoryIndex + ' 步执行失败，停止重放：' + executed.error,
+        });
+      }
       history.push({ stepIndex, pageSignature: observation.signature, actionKey });
       stepIndex += 1;
       observation = await observe(device);
@@ -696,15 +758,49 @@ export async function runGoal(
       continue;
     }
 
+    const samePage = executed.next.signature === observation.signature;
     history.push({
       stepIndex,
       pageSignature: observation.signature,
       actionKey,
       nextSignature: executed.next.signature,
     });
-    path.push({ pageSignature: observation.signature, action });
+    const step: MemoryGoalStep = {
+      pageSignature: observation.signature,
+      action,
+      nextSignature: executed.next.signature,
+      actionKey,
+      result: samePage ? 'no-change' : 'ok',
+    };
+    const observedTitle = titleOf(executed.next.layout);
+    if (observedTitle !== undefined) step.observed = observedTitle;
+    const stepWhy = decision.fromMemory === true ? replayWhy : decision.reason;
+    if (stepWhy !== undefined && stepWhy !== '') {
+      step.why = stepWhy.length > WHY_MAX_CHARS ? stepWhy.slice(0, WHY_MAX_CHARS) : stepWhy;
+    }
+    path.push(step);
 
-    const samePage = executed.next.signature === observation.signature;
+    // 记忆重放逐步校验：到达页面与记录不一致就停止重放，从当前页交给模型（docs/09 R28）
+    if (decision.fromMemory === true) {
+      const expected = memoryPath[memoryIndex - 1]?.nextSignature;
+      if (expected !== undefined && expected !== executed.next.signature) {
+        replayActive = false;
+        trace.write({
+          kind: 'memory.miss',
+          step: stepIndex,
+          detail:
+            '记忆第 ' +
+            memoryIndex +
+            ' 步预期到 ' +
+            expected.slice(0, 8) +
+            '，实际到 ' +
+            executed.next.signature.slice(0, 8) +
+            '：停止重放，交给模型',
+        });
+        logger.warn('记忆路径第 ' + memoryIndex + ' 步与预期页面不一致，停止重放（已走的步数保留）');
+      }
+    }
+
     logger.info(
       '第 ' +
         stepIndex +
@@ -719,6 +815,7 @@ export async function runGoal(
         key: deadEndKey(observation.signature, actionKey),
         pageSignature: observation.signature,
         actionKey,
+        kind: 'no-change',
         reason: '动作执行成功但页面没变',
       });
     }

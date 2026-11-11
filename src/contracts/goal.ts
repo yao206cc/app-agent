@@ -56,8 +56,13 @@ export interface CoverageVerdict {
   requirementId?: string;
   objective: string;
   status: CoverageStatus;
-  /** 人话理由；not-found 必须区分「元素不存在」与「存在但文案/状态不符」 */
+  /**
+   * 人话理由：只写主因，一句（docs/05 §3.12）。
+   * not-found 必须区分「元素不存在」与「存在但文案/状态不符」，并带搜索范围。
+   */
   reason: string;
+  /** 触发条件明细（步数上限 / 被挡入口 / judge 判据不通过）：blocked 时必给 */
+  details?: string[];
   evidence: string[];
   scope?: CoverageScope;
   /** judge 逐条断言的结论，便于复核 */

@@ -19,6 +19,7 @@ export type TraceKind =
   | 'goal.claim'
   | 'goal.verdict'
   | 'memory.hit'
+  | 'memory.miss'
   | 'memory.write'
   | 'vision.fallback'
   | 'recover.start'

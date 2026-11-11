@@ -114,7 +114,9 @@ export function printCoverage(report: CoverageReport): void {
         verdict.objective,
     );
     logger.info('     原因：' + verdict.reason);
-    if (verdict.status === 'not-found' || verdict.status === 'uncertain') {
+    // blocked 的触发条件明细（步数上限 / 被挡入口 / 判据不通过）：主因在 reason，明细逐行展开
+    for (const detail of verdict.details ?? []) logger.info('     · ' + detail);
+    if (verdict.status !== 'verified') {
       logger.info('     ' + describeScope(verdict));
     }
     logger.info('     证据：' + (verdict.evidence.length === 0 ? '无' : verdict.evidence.length + ' 个文件'));

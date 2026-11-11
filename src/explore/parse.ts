@@ -179,12 +179,15 @@ export class NoCandidateError extends Error {
   readonly guardBlocked: boolean;
   /** 模型是不是「想滚动但没写方向」：目标模式据此重问一次，而不是直接按返回 */
   readonly scrollIntent: boolean;
+  /** 被护栏挡住的动作键（tapText:去结算）：目标模式据此记 dead-ends（kind=guard-blocked） */
+  readonly blockedKeys: string[];
 
-  constructor(message: string, guardBlocked = false, scrollIntent = false) {
+  constructor(message: string, guardBlocked = false, scrollIntent = false, blockedKeys: string[] = []) {
     super(message);
     this.name = 'NoCandidateError';
     this.guardBlocked = guardBlocked;
     this.scrollIntent = scrollIntent;
+    this.blockedKeys = blockedKeys;
   }
 }
 
@@ -222,6 +225,26 @@ export function isGuardBlockedCandidate(item: unknown, options: ParseOptions): b
   }
   const text = guardText(options.elements[index]);
   return matchesAny(text, options.blockTexts) || matchesAny(text, options.exitTexts);
+}
+
+/**
+ * 被护栏挡住的动作键：只收「元素存在、但命中禁止文案 / 出界文案」的候选。
+ * 目标模式用它记 dead-ends（kind=guard-blocked）——语义是「到不了」，不参与候选过滤。
+ */
+export function guardBlockedKeys(items: unknown[], options: ParseOptions): string[] {
+  const keys: string[] = [];
+  for (const item of items) {
+    if (!isGuardBlockedCandidate(item, options)) continue;
+    const record = asRecord(item);
+    if (record === null) continue;
+    const index = record.elementIndex;
+    if (typeof index !== 'number' || !Number.isInteger(index)) continue;
+    const element = options.elements[index];
+    if (element === undefined) continue;
+    const key = actionKeyOf(elementAction(element));
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
 }
 
 export interface ParsedDecision {

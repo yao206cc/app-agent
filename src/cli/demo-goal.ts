@@ -38,7 +38,7 @@ import { openApp } from './app-session.js';
 import { hasFlag, readFlag } from './args.js';
 import { readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { buildCoverageReport, printCoverage } from './goal-coverage.js';
-import { runGoal } from './goal-run.js';
+import { runGoal, type GoalRunResult } from './goal-run.js';
 import { createLlmTrace } from './llm-trace.js';
 import { runPreflight } from './preflight.js';
 import { readSession } from './session.js';
@@ -392,23 +392,30 @@ async function main(): Promise<void> {
   }
 }
 
-/** 把本轮的死路与成功路径并进记忆：失败只写 dead-ends，成功才写 goals（docs/05 §3.11）。 */
-function mergeMemory(
-  snapshot: MemorySnapshot,
-  goal: GoalSpec,
-  result: {
-    verdict: CoverageVerdict;
-    path: Array<{ pageSignature: string; action: unknown }>;
-    deadEnds: Array<{ key: string; pageSignature: string; reason: string }>;
-  },
-): void {
+/**
+ * 把本轮的死路与成功路径并进记忆：失败只写 dead-ends（带 kind），成功才写 goals（docs/05 §3.11）。
+ * 成功路径每步带 nextSignature / actionKey / result / observed / why：下一轮可以逐步校验、断点回退。
+ */
+function mergeMemory(snapshot: MemorySnapshot, goal: GoalSpec, result: GoalRunResult): void {
   const now = new Date().toISOString();
   for (const dead of result.deadEnds) {
     const existing = snapshot.deadEnds[dead.key];
     snapshot.deadEnds[dead.key] =
       existing === undefined
-        ? { reason: dead.reason, pageSignature: dead.pageSignature, seenAt: now, count: 1 }
-        : { ...existing, reason: dead.reason, seenAt: now, count: existing.count + 1 };
+        ? {
+            kind: dead.kind,
+            reason: dead.reason,
+            pageSignature: dead.pageSignature,
+            seenAt: now,
+            count: 1,
+          }
+        : {
+            ...existing,
+            kind: dead.kind,
+            reason: dead.reason,
+            seenAt: now,
+            count: existing.count + 1,
+          };
   }
   if (result.verdict.status === 'verified' && result.path.length > 0) {
     snapshot.goals[goalKey(goal.objective)] = {

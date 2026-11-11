@@ -7,8 +7,8 @@
 import type { ExploreCandidate } from '../contracts/index.js';
 import { extractJsonValue } from '../inference/index.js';
 import {
+  guardBlockedKeys,
   hasScrollWords,
-  isGuardBlockedCandidate,
   isScrollIntentCandidate,
   NoCandidateError,
   parseCandidates,
@@ -50,14 +50,13 @@ export function parseGoalDecision(raw: string, options: ParseOptions): ParsedGoa
   const candidates = parseCandidates(record.candidates ?? [], options, raw, dropped);
   if (candidates.length === 0 && !goalReached) {
     // 区分「页面上没有入口」与「入口被护栏挡住」：后者是到不了（blocked），不是没找到
-    const guardBlocked =
-      Array.isArray(record.candidates) &&
-      record.candidates.some((item) => isGuardBlockedCandidate(item, options));
+    const rawCandidates = Array.isArray(record.candidates) ? record.candidates : [];
+    const blockedKeys = guardBlockedKeys(rawCandidates, options);
+    const guardBlocked = blockedKeys.length > 0;
     // 模型想滚动但只写了 elementIndex:-1 / key=scroll：重问一次，别直接按返回把页面退掉
     const assessment = typeof record.assessment === 'string' ? record.assessment : '';
     const scrollIntent =
-      (Array.isArray(record.candidates) &&
-        record.candidates.some((item) => isScrollIntentCandidate(item, options))) ||
+      rawCandidates.some((item) => isScrollIntentCandidate(item, options)) ||
       hasScrollWords(assessment);
     throw new NoCandidateError(
       '模型没给出任何合法候选' +
@@ -65,6 +64,7 @@ export function parseGoalDecision(raw: string, options: ParseOptions): ParsedGoa
         '（白名单：elementIndex / key / scroll；越界、命中禁止文案 / 出界文案、非可点击元素都会被丢弃）',
       guardBlocked,
       scrollIntent,
+      blockedKeys,
     );
   }
 

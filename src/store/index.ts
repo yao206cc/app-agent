@@ -23,10 +23,12 @@ export { TraceWriter } from './trace.js';
 export { MEMORY_FILES, MemoryStore, deadEndKey, goalKey } from './memory.js';
 export type {
   MemoryDeadEnd,
+  MemoryDeadEndKind,
   MemoryGoal,
   MemoryGoalStep,
   MemoryPage,
   MemorySnapshot,
+  MemoryStepResult,
 } from './memory.js';
 
 export interface StepArtifacts {
