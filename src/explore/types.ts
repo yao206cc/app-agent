@@ -4,7 +4,7 @@
  * 落盘产物（ExploreDecision / ExploreInventory）在 contracts；
  * 这里只放「跑起来才存在」的输入输出，别让 contracts 变成杂物间。
  */
-import type { ExploreCandidate, LayoutNode } from '../contracts/index.js';
+import type { ExploreCandidate, GoalSpec, LayoutNode } from '../contracts/index.js';
 
 /**
  * 一次观测。
@@ -77,4 +77,23 @@ export interface Decider {
   /** 写进决策日志：模型名，或 'replay' */
   readonly model: string;
   decide(input: DecideInput): Promise<DecideResult>;
+}
+
+/** 目标驱动决策的输入：好奇心输入 + 目标 + 记忆线索（docs/05 §3.12）。 */
+export interface GoalDecideInput extends DecideInput {
+  goal: GoalSpec;
+  /** 记忆线索：上次达成路径的下一步 / 已知入口（只影响先试哪条路，不改判据） */
+  memoryHints?: string[];
+}
+
+/** 目标驱动决策的产出：候选 + 模型对「当前在哪 / 是否达成」的判断（都只是线索）。 */
+export interface GoalDecideResult extends DecideResult {
+  assessment: string;
+  /** 模型声称已达成：judge 复核后才算数（docs/07 准则 1） */
+  goalReached: boolean;
+}
+
+export interface GoalDecider {
+  readonly model: string;
+  decide(input: GoalDecideInput): Promise<GoalDecideResult>;
 }

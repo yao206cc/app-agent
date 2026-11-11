@@ -7,9 +7,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
+  CoverageReport,
   ExploreDecision,
   ExploreInventory,
   ExploreSummary,
+  GoalDecision,
   LayoutNode,
 } from '../contracts/index.js';
 import { TraceWriter } from './trace.js';
@@ -18,6 +20,14 @@ import { TraceWriter } from './trace.js';
 export { StateStore, StateSchemaError, parseStateFile } from './states.js';
 export type { DataStateEntry, DataStateHow, StateFile } from './states.js';
 export { TraceWriter } from './trace.js';
+export { MEMORY_FILES, MemoryStore, deadEndKey, goalKey } from './memory.js';
+export type {
+  MemoryDeadEnd,
+  MemoryGoal,
+  MemoryGoalStep,
+  MemoryPage,
+  MemorySnapshot,
+} from './memory.js';
 
 export interface StepArtifacts {
   index: number;
@@ -228,6 +238,20 @@ export class FileStore {
   async saveOffAppDecision(run: RunRecord, decision: ExploreDecision): Promise<string> {
     const path = join(this.runsDir, run.runId, 'off-app-' + pad(decision.stepIndex, 3) + '.json');
     await writeFile(path, JSON.stringify(decision, null, 2), 'utf8');
+    return path;
+  }
+
+  /** 记一次目标驱动决策：`goal-decision-<step>.json`（docs/05 §3.12）。 */
+  async saveGoalDecision(run: RunRecord, decision: GoalDecision): Promise<string> {
+    const path = join(this.runsDir, run.runId, 'goal-decision-' + pad(decision.stepIndex, 3) + '.json');
+    await writeFile(path, JSON.stringify(decision, null, 2), 'utf8');
+    return path;
+  }
+
+  /** 记覆盖结论：`coverage.json`（docs/05 §3.12）。 */
+  async saveCoverage(run: RunRecord, report: CoverageReport): Promise<string> {
+    const path = join(this.runsDir, run.runId, 'coverage.json');
+    await writeFile(path, JSON.stringify(report, null, 2), 'utf8');
     return path;
   }
 

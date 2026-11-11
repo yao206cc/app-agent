@@ -5,7 +5,7 @@
  * 一律丢弃；一个都不剩就报错，**绝不退化成随机点**（docs/07 准则 1 / 4）。
  */
 import type { ElementSelector, ExploreCandidate, PlannedAction } from '../contracts/index.js';
-import { stripCodeFence } from '../inference/index.js';
+import { extractJsonValue } from '../inference/index.js';
 import type { UiElement } from '../perception/index.js';
 import type { OffAppFilter } from './types.js';
 
@@ -78,6 +78,9 @@ function elementAction(element: UiElement): PlannedAction {
 function toKeyAction(value: string): PlannedAction | null {
   if (value === 'back') return { type: 'key', code: 'back' };
   if (value === 'home') return { type: 'key', code: 'home' };
+  // 模型偶尔把滚动写成 key=scrollDown / scroll_up：方向能认出来就归一化，不猜别的
+  const scroll = /^scroll[_-]?(up|down)$/i.exec(value);
+  if (scroll !== null) return toScrollAction(scroll[1].toLowerCase());
   return null;
 }
 
@@ -124,6 +127,13 @@ function toAction(record: Record<string, unknown>, options: ParseOptions): Plann
     if (options.offApp !== undefined) return offAppAction(element, options.offApp);
     return elementAction(element);
   }
+  // scroll 先判：模型常把它写成 {"key":"scroll","scroll":"down"}，key 只是动作名
+  const scroll = record.scroll;
+  if (typeof scroll === 'string') {
+    // 出界期间不许滚动浏览：翻相册就是「无节制处理内容」的入口
+    if (options.offApp !== undefined) return null;
+    return toScrollAction(scroll);
+  }
   const key = record.key;
   if (typeof key === 'string') {
     const action = toKeyAction(key);
@@ -131,12 +141,6 @@ function toAction(record: Record<string, unknown>, options: ParseOptions): Plann
     // 出界期间只允许返回：home 会把被测 App 一起切到后台
     if (options.offApp !== undefined && !(action.type === 'key' && action.code === 'back')) return null;
     return action;
-  }
-  const scroll = record.scroll;
-  if (typeof scroll === 'string') {
-    // 出界期间不许滚动浏览：翻相册就是「无节制处理内容」的入口
-    if (options.offApp !== undefined) return null;
-    return toScrollAction(scroll);
   }
   return null;
 }
@@ -170,11 +174,38 @@ export interface ParsedDecision {
   reason: string;
 }
 
+/**
+ * 校验候选数组。返回的候选一定都在白名单内、且按分数降序；可能为空。
+ *
+ * 导出给目标驱动探索用（docs/05 §3.12）：目标模式允许「已达成 + 0 候选」，
+ * 不能像好奇心模式那样把空候选直接当错误。
+ */
+export function parseCandidates(
+  rawCandidates: unknown,
+  options: ParseOptions,
+  raw: string,
+): ExploreCandidate[] {
+  if (!Array.isArray(rawCandidates)) {
+    throw new Error('模型输出缺 candidates 数组：' + raw.slice(0, RAW_PREVIEW));
+  }
+  const byKey = new Map<string, ExploreCandidate>();
+  for (const item of rawCandidates) {
+    const candidate = toCandidate(item, options);
+    if (candidate === null) continue;
+    const key = actionKeyOf(candidate.action);
+    const existing = byKey.get(key);
+    if (existing === undefined || candidate.score > existing.score) byKey.set(key, candidate);
+  }
+  return [...byKey.values()]
+    .sort((left, right) => right.score - left.score)
+    .slice(0, MAX_CANDIDATES);
+}
+
 /** 解析 + 校验模型输出。返回的候选一定都在白名单内、且按分数降序。 */
 export function parseDecision(raw: string, options: ParseOptions): ParsedDecision {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripCodeFence(raw));
+    parsed = JSON.parse(extractJsonValue(raw));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
@@ -185,22 +216,7 @@ export function parseDecision(raw: string, options: ParseOptions): ParsedDecisio
   if (record === null) {
     throw new Error('模型输出不是 JSON 对象：' + raw.slice(0, RAW_PREVIEW));
   }
-  const rawCandidates = record.candidates;
-  if (!Array.isArray(rawCandidates)) {
-    throw new Error('模型输出缺 candidates 数组：' + raw.slice(0, RAW_PREVIEW));
-  }
-
-  const byKey = new Map<string, ExploreCandidate>();
-  for (const item of rawCandidates) {
-    const candidate = toCandidate(item, options);
-    if (candidate === null) continue;
-    const key = actionKeyOf(candidate.action);
-    const existing = byKey.get(key);
-    if (existing === undefined || candidate.score > existing.score) byKey.set(key, candidate);
-  }
-  const candidates = [...byKey.values()]
-    .sort((left, right) => right.score - left.score)
-    .slice(0, MAX_CANDIDATES);
+  const candidates = parseCandidates(record.candidates, options, raw);
   if (candidates.length === 0) {
     throw new NoCandidateError(
       '模型没给出任何合法候选（白名单：elementIndex / key / scroll；越界、命中禁止文案 / 出界文案、非可点击元素都会被丢弃）',
