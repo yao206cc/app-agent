@@ -57,6 +57,12 @@ const TITLE_NOISE = /\.(png|jpe?g|webp|gif|svg)$/i;
 const SCOPE_ACTION_LIMIT = 20;
 /** 单个目标允许的模型调用失败次数：一次空内容 / 超时不该把整条目标判死。 */
 const MODEL_ERROR_LIMIT = 2;
+/** 同一页同一方向最多滚几次：滚动是翻页，不是重复点同一个按钮；到上限才挡。 */
+const SCROLL_REPEAT_LIMIT = 3;
+/** 连续几次滚动页面指纹不变就认为到底：再滚只是浪费步数。 */
+const SCROLL_NO_PROGRESS_LIMIT = 2;
+/** 滚动期间滚回见过的页面几次就认为在来回打转：换方向不等于有进展。 */
+const SCROLL_REVISIT_LIMIT = 2;
 
 export interface GoalRunDeps {
   device: DevicePort;
@@ -142,6 +148,11 @@ function titleOf(layout: ExploreObservation['layout']): string | undefined {
   return undefined;
 }
 
+/** 控制台用的页面标签：有标题用标题，没有就用指纹前 8 位（不编造标题）。 */
+function pageLabel(observation: ExploreObservation): string {
+  return observation.title ?? observation.signature.slice(0, 8);
+}
+
 function recordPage(
   snapshot: MemorySnapshot,
   observation: ExploreObservation,
@@ -224,6 +235,14 @@ export async function runGoal(
   const { device, store, run, decider, vision, trace, snapshot } = deps;
   const history: ExploreHistoryEntry[] = [];
   const triedByPage = new Map<string, Set<string>>();
+  /** 页面指纹 + 方向 → 已滚次数：长页面需要连续滚动，不能按「重复动作」一次就挡死 */
+  const scrollCounts = new Map<string, number>();
+  /** 连续「滚了但页面没变」的次数：到上限后挡住滚动，逼模型换入口或收尾 */
+  let noProgressScrolls = 0;
+  /** 本轮滚动见过的页面指纹：滚回见过的页面说明在来回打转，不是翻页 */
+  const scrollSeen = new Set<string>();
+  /** 滚回见过的页面的次数：到上限后挡住所有方向的滚动 */
+  let scrollRevisits = 0;
   const actions: string[] = [];
   const pagesSeen = new Set<string>();
   const path: MemoryGoalStep[] = [];
@@ -238,6 +257,10 @@ export async function runGoal(
   let recoveries = 0;
   /** 上一次「声称已达成」被 judge 否决的原因：喂回下一轮，避免原地重复声称 */
   let claimRejection: string | undefined;
+  /** 模型「想滚动但没写方向」是否已经重问过：每个目标只重问一次，避免死循环 */
+  let scrollRetryUsed = false;
+  /** 下一次决策要带的修正提示（重问滚动格式） */
+  let retryHint: string | undefined;
   let observation = await observe(device);
   if (observation.layout === null) {
     return {
@@ -357,6 +380,13 @@ export async function runGoal(
   /** 恢复后重新观测取证；拿不到布局树返回 false（调用方收尾 blocked）。 */
   const resume = async (before: string, kind: 'offapp' | 'errorpage'): Promise<boolean> => {
     stepIndex += 1;
+    // 恢复后是重新进入的页面：之前「本页已试过」不再成立，否则回不到目标页
+    // （导致出界的动作已记进 dead-ends，仍会被 deadActionKeys 过滤）
+    triedByPage.clear();
+    scrollCounts.clear();
+    noProgressScrolls = 0;
+    scrollSeen.clear();
+    scrollRevisits = 0;
     const next = await observe(device);
     if (next.layout === null) return false;
     history.push({
@@ -481,18 +511,45 @@ export async function runGoal(
       }
       const tried = triedSetOf(triedByPage, observation.signature);
       const blockedKeys = new Set<string>([...tried, ...deadActionKeys(snapshot, observation.signature)]);
+      /** 滚动已经被守卫挡死：此时不该再让模型「补一个滚动方向」 */
+      const scrollBlocked =
+        noProgressScrolls >= SCROLL_NO_PROGRESS_LIMIT || scrollRevisits >= SCROLL_REVISIT_LIMIT;
+      // 滚动是翻页：同一页同方向允许重复，到上限才挡（否则长页面滚一次就再也滚不动）
+      // 连续滚到底（指纹不变）或来回滚回见过的页面后，两个方向一起挡死：
+      // 只挡「试过的方向」不够，模型会换方向继续滚，照样把步数耗在原地
+      if (scrollBlocked) {
+        blockedKeys.add('scroll:down');
+        blockedKeys.add('scroll:up');
+      } else {
+        for (const key of [...blockedKeys]) {
+          if (!key.startsWith('scroll:')) continue;
+          const direction = key.slice('scroll:'.length);
+          const count = scrollCounts.get(observation.signature + '|' + direction) ?? 0;
+          if (count < SCROLL_REPEAT_LIMIT) blockedKeys.delete(key);
+        }
+      }
       // 调用已经发生：先计数，再解析；解析失败也要算一次预算
       modelCalls += 1;
       try {
-        const hints =
-          claimRejection === undefined
-            ? memoryHints
+        const hints = [
+          ...memoryHints,
+          ...(noProgressScrolls >= SCROLL_NO_PROGRESS_LIMIT
+            ? ['连续 ' + noProgressScrolls + ' 次滚动页面没有变化，可能已经到底：不要再滚，换入口或收尾']
+            : []),
+          ...(scrollRevisits >= SCROLL_REVISIT_LIMIT
+            ? ['来回滚动没有出现新内容：不要再滚，换入口或收尾']
+            : []),
+          ...(retryHint === undefined ? [] : [retryHint]),
+          ...(claimRejection === undefined
+            ? []
             : [
-                ...memoryHints,
                 '上一次声称已达成被 judge 否决：' +
                   claimRejection +
                   '；不要重复声称，继续找能补齐判据的入口',
-              ];
+              ]),
+        ];
+        // 只喂一次：下一次决策若还失败，不再重复同一条提示
+        retryHint = undefined;
         decision = await decideGoalStep(
           decider,
           {
@@ -507,10 +564,33 @@ export async function runGoal(
         );
       } catch (error) {
         if (error instanceof NoCandidateError) {
+          // 模型想滚动但只写了 elementIndex:-1 / key=scroll：重问一次，别直接按返回把页面退掉
+          if (error.scrollIntent && !scrollRetryUsed && !scrollBlocked) {
+            if (modelCalls >= deps.maxModelCalls) {
+              return finish(await conclude('模型调用上限 ' + deps.maxModelCalls + ' 次已用完'));
+            }
+            scrollRetryUsed = true;
+            modelCalls += 1;
+            retryHint =
+              '上一步你想滚动但没写方向：滚动必须写成 {"scroll":"down"} 或 {"scroll":"up"}；不要只写 elementIndex:-1。';
+            logger.warn(
+              '第 ' + stepIndex + ' 步：模型想滚动但没写方向，重问一次（消耗 1 次模型调用）',
+            );
+            history.push({
+              stepIndex,
+              pageSignature: observation.signature,
+              actionKey: 'scroll-format-retry',
+              nextSignature: observation.signature,
+            });
+            stepIndex += 1;
+            continue;
+          }
           // 模型没给出可执行候选：先按「回上一页」兜底一次（每页只兜一次）
           logger.warn('第 ' + stepIndex + ' 步：' + error.message);
           if (blockedKeys.has(actionKeyOf(BACK_ACTION))) {
-            return finish(await conclude('本页已无新动作（' + error.message + '；返回也试过）'));
+            const reason = '本页已无新动作（' + error.message + '；返回也试过）';
+            // 入口存在但被安全护栏挡住 = 到不了，不能写成「没找到」（docs/05 §3.12）
+            return finish(await conclude(reason, error.guardBlocked ? 'blocked' : 'not-found'));
           }
           decision = {
             stepIndex,
@@ -582,10 +662,16 @@ export async function runGoal(
       '第 ' + stepIndex + ' 步：' + intent + (decision.fromMemory === true ? '（记忆重放）' : ''),
     );
 
+    // 滚动序列的起点也是「见过的页面」：滚出去再滚回来同样算回头
+    if (action.type === 'scroll' && scrollSeen.size === 0) scrollSeen.add(observation.signature);
     const executed = await executeStep(deps, stepIndex, intent, action);
     const actionKey = actionKeyOf(action);
     actions.push(actionKey);
     triedSetOf(triedByPage, observation.signature).add(actionKey);
+    if (action.type === 'scroll') {
+      const scrollKey = observation.signature + '|' + action.direction;
+      scrollCounts.set(scrollKey, (scrollCounts.get(scrollKey) ?? 0) + 1);
+    }
 
     if (!executed.ok) {
       deadEnds.push({
@@ -613,6 +699,15 @@ export async function runGoal(
     path.push({ pageSignature: observation.signature, action });
 
     const samePage = executed.next.signature === observation.signature;
+    logger.info(
+      '第 ' +
+        stepIndex +
+        ' 步：动作完成 → ' +
+        pageLabel(observation) +
+        ' → ' +
+        pageLabel(executed.next) +
+        (samePage ? '（页面未变化）' : ''),
+    );
     if (samePage) {
       deadEnds.push({
         key: deadEndKey(observation.signature, actionKey),
@@ -620,6 +715,18 @@ export async function runGoal(
         actionKey,
         reason: '动作执行成功但页面没变',
       });
+    }
+    if (action.type === 'scroll') {
+      noProgressScrolls = samePage ? noProgressScrolls + 1 : 0;
+      if (scrollSeen.has(executed.next.signature)) {
+        scrollRevisits += 1;
+      } else {
+        scrollSeen.add(executed.next.signature);
+      }
+    } else if (!samePage) {
+      noProgressScrolls = 0;
+      scrollSeen.clear();
+      scrollRevisits = 0;
     }
     pagesSeen.add(executed.next.signature);
     recordPage(snapshot, executed.next, actionKey);

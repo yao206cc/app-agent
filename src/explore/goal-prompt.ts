@@ -18,8 +18,8 @@ const SYSTEM_PROMPT = [
   '',
   '规则：',
   '1. 只能从用户消息给出的「可点击元素」清单里选，elementIndex 必须是清单里的编号。',
-  '2. 也可以选 key（back / home）或 scroll（up / down）。',
-  '3. 不要选「本页已试过」的动作；重复点同一个东西没有价值。',
+  '2. 也可以选 key（back / home）或 scroll（up / down）。滚动必须写成 {"scroll":"down"} 或 {"scroll":"up"}；不要写 {"key":"scroll"}（没有方向会被丢弃）。',
+  '3. 不要选「本页已试过」的动作；重复点同一个东西没有价值。滚动是例外：同一页同一方向最多可以滚 3 次，用来翻长页面。',
   '4. 优先靠近目标：先判断当前页面离目标差什么，再选最能缩小差距的入口。',
   '5. 不要点「进去就收不回来」的入口：浏览器、开发调试、系统设置、跳转路由；不要点 forbidden 里的文案。',
   '6. 如果你判断**当前页面已经满足目标**，goalReached=true，candidates 可以是空数组；但最终结论由系统复核，你的判断只是候选。',
@@ -28,6 +28,7 @@ const SYSTEM_PROMPT = [
   '',
   '输出格式：',
   '{"assessment":"当前在哪个页面、离目标还差什么","goalReached":false,"candidates":[{"elementIndex":0,"score":0.9,"reason":"..."}],"reason":"..."}',
+  '滚动示例：{"assessment":"...","goalReached":false,"candidates":[{"scroll":"down","score":0.9,"reason":"..."}],"reason":"..."}',
   'candidates 最多 5 条，按 score 从高到低；score 是 0~1 的小数。',
 ].join('\n');
 

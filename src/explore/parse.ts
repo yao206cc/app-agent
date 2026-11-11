@@ -125,16 +125,18 @@ function offAppAction(element: UiElement, filter: OffAppFilter): PlannedAction |
 function toAction(record: Record<string, unknown>, options: ParseOptions): PlannedAction | null {
   const elementIndex = record.elementIndex;
   if (typeof elementIndex === 'number') {
-    if (!Number.isInteger(elementIndex) || elementIndex < 0 || elementIndex >= options.elements.length) {
-      return null;
+    const inRange = Number.isInteger(elementIndex) && elementIndex >= 0 && elementIndex < options.elements.length;
+    if (inRange) {
+      const element = options.elements[elementIndex];
+      if (!element.clickable) return null;
+      if (matchesAny(guardText(element), options.blockTexts)) return null;
+      // 出界入口在「执行前」就挡住：相机 / 浏览器一旦打开，副作用已经发生（docs/05 §3.7）
+      if (matchesAny(guardText(element), options.exitTexts)) return null;
+      if (options.offApp !== undefined) return offAppAction(element, options.offApp);
+      return elementAction(element);
     }
-    const element = options.elements[elementIndex];
-    if (!element.clickable) return null;
-    if (matchesAny(guardText(element), options.blockTexts)) return null;
-    // 出界入口在「执行前」就挡住：相机 / 浏览器一旦打开，副作用已经发生（docs/05 §3.7）
-    if (matchesAny(guardText(element), options.exitTexts)) return null;
-    if (options.offApp !== undefined) return offAppAction(element, options.offApp);
-    return elementAction(element);
+    // 越界 / 负数 / 非整数下标是模型表示「没有元素」的哨兵（常见 {"elementIndex":-1,"scroll":"down"}）：
+    // 不能因为下标非法就把同一对象里的合法 scroll / key 一起丢掉。
   }
   // scroll 先判：模型常把它写成 {"key":"scroll","scroll":"down"}，key 只是动作名；
   // 方向字段也见过 direction / value 两种写法，能认出 up/down 就归一化
@@ -173,10 +175,53 @@ function toCandidate(item: unknown, options: ParseOptions): ExploreCandidate | n
  * 出界子流程 → 调用方立刻回退，不整轮失败（docs/05 §3.7 校验第 5 条）。
  */
 export class NoCandidateError extends Error {
-  constructor(message: string) {
+  /** 候选是否全部被安全护栏（禁止文案 / 出界文案）挡住：目标模式据此判 blocked 而不是 not-found */
+  readonly guardBlocked: boolean;
+  /** 模型是不是「想滚动但没写方向」：目标模式据此重问一次，而不是直接按返回 */
+  readonly scrollIntent: boolean;
+
+  constructor(message: string, guardBlocked = false, scrollIntent = false) {
     super(message);
     this.name = 'NoCandidateError';
+    this.guardBlocked = guardBlocked;
+    this.scrollIntent = scrollIntent;
   }
+}
+
+/** 模型表达「想滚动」的几种写法：key=scroll / reason 里写滚动 / 只给 elementIndex:-1。 */
+const SCROLL_WORDS = /滚动|下滑|上滑|scroll|swipe\s*(up|down)/i;
+
+/** 文本里有没有滚动语义：给目标决策判断「模型是不是想滚动但没写动作」。 */
+export function hasScrollWords(text: string): boolean {
+  return SCROLL_WORDS.test(text);
+}
+
+export function isScrollIntentCandidate(item: unknown, options: ParseOptions): boolean {
+  const record = asRecord(item);
+  if (record === null) return false;
+  if (typeof record.key === 'string' && /^scroll/i.test(record.key)) return true;
+  if (typeof record.scroll === 'string' && record.scroll !== '') return true;
+  const index = record.elementIndex;
+  const invalidIndex =
+    typeof index === 'number' &&
+    (!Number.isInteger(index) || index < 0 || index >= options.elements.length);
+  if (invalidIndex && typeof record.reason === 'string' && SCROLL_WORDS.test(record.reason)) return true;
+  return false;
+}
+
+/**
+ * 这个候选是不是「元素存在、但被护栏挡住」：
+ * 用于区分「页面上没有入口」（not-found）和「入口不允许走」（blocked）。
+ */
+export function isGuardBlockedCandidate(item: unknown, options: ParseOptions): boolean {
+  const record = asRecord(item);
+  if (record === null) return false;
+  const index = record.elementIndex;
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= options.elements.length) {
+    return false;
+  }
+  const text = guardText(options.elements[index]);
+  return matchesAny(text, options.blockTexts) || matchesAny(text, options.exitTexts);
 }
 
 export interface ParsedDecision {
