@@ -13,6 +13,12 @@ export interface ModelConfig {
   apiKey?: string;
 }
 
+/** 控制台日志级别（docs/05 §3.10）。与 logger 包同构，但不 import 它（config 只依赖 contracts）。 */
+export type LogLevelName = 'debug' | 'info' | 'warn' | 'error';
+
+/** 模型对话打印详细程度（docs/05 §3.10）。 */
+export type LlmTraceLevel = 'off' | 'summary' | 'full';
+
 /**
  * 登录（人工代理，docs/05 §3.9）。
  *
@@ -54,8 +60,10 @@ export interface AppConfig {
   preflight: { loginMarkers: string[] };
   /** 取证前关浮层用的关闭文案（docs/05 §3.3.2）；空 = 只靠右上角按钮与点外部兜底 */
   overlay: { dismissTexts: string[] };
-  /** runsDir = 证据目录；statesDir = 数据态知识库目录（docs/05 §3.5） */
-  run: { runsDir: string; statesDir: string };
+  /** runsDir = 证据目录；statesDir = 数据态知识库目录（§3.5）；memoryDir = 探索记忆（§3.11） */
+  run: { runsDir: string; statesDir: string; memoryDir: string };
+  /** 运行日志（docs/05 §3.10）：控制台级别 + 模型对话详细程度 */
+  log: { level: LogLevelName; llmTrace: LlmTraceLevel };
   /** 登录与会话（docs/05 §3.9）：入口文案 / 提交文案 / 验证码文案 / 按环境账号 */
   login: LoginConfig;
   /** sessionDir = 登录会话目录（docs/05 §3.9）；只记 pin，不记密码 */
@@ -96,6 +104,8 @@ const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_RUNS_DIR = 'data/runs';
 /** 数据态知识库：运行期积累的知识，按包名分文件；属技术默认值，可用 STATE_STORE_DIR 覆盖 */
 const DEFAULT_STATES_DIR = 'data/states';
+/** 探索记忆目录（docs/05 §3.11）：页面 / 死路 / 成功路径；属运行期经验，不进 git */
+const DEFAULT_MEMORY_DIR = 'data/memory';
 /** 登录会话目录：运行产物，按包名分文件，不进 git；属技术默认值（与 runsDir 同源） */
 const DEFAULT_SESSION_DIR = 'data/session';
 /**
@@ -105,6 +115,9 @@ const DEFAULT_SESSION_DIR = 'data/session';
  * - 单次 60s 覆盖 deepseek-flash 正常耗时；超时按决策失败处理，不静默降级
  */
 const DEFAULT_EXPLORE_MAX_STEPS = 20;
+/** 日志默认值（docs/05 §3.10）：info + summary，够看又不刷屏 */
+const DEFAULT_LOG_LEVEL: LogLevelName = 'info';
+const DEFAULT_LLM_TRACE: LlmTraceLevel = 'summary';
 const DEFAULT_EXPLORE_MAX_MODEL_CALLS = 20;
 const DEFAULT_EXPLORE_MODEL_TIMEOUT_MS = 60000;
 /**
@@ -163,6 +176,24 @@ function readInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number 
     throw new Error(key + ' 必须是正整数，当前是「' + raw + '」（参考 .env.example）');
   }
   return value;
+}
+
+/** 读枚举配置：写错立刻报错并列出合法值，不静默退回默认值（AGENTS §3.5）。 */
+function readEnum<T extends string>(
+  env: NodeJS.ProcessEnv,
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const raw = readOptional(env, key);
+  if (raw === undefined) return fallback;
+  const value = raw.trim().toLowerCase();
+  if (!allowed.includes(value as T)) {
+    throw new Error(
+      key + ' 只能是 ' + allowed.join(' / ') + '，当前是「' + raw + '」（参考 .env.example）',
+    );
+  }
+  return value as T;
 }
 
 /**
@@ -235,6 +266,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     run: {
       runsDir: DEFAULT_RUNS_DIR,
       statesDir: readOptional(env, 'STATE_STORE_DIR') ?? DEFAULT_STATES_DIR,
+      memoryDir: readOptional(env, 'MEMORY_DIR') ?? DEFAULT_MEMORY_DIR,
+    },
+    log: {
+      level: readEnum(env, 'LOG_LEVEL', ['debug', 'info', 'warn', 'error'] as const, DEFAULT_LOG_LEVEL),
+      llmTrace: readEnum(env, 'LLM_TRACE', ['off', 'summary', 'full'] as const, DEFAULT_LLM_TRACE),
     },
     login: {
       entryTexts: readList(env, 'LOGIN_ENTRY_TEXTS'),

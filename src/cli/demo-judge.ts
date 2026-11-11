@@ -19,11 +19,12 @@ import {
   type Observation,
   type VisionJudge,
 } from '../judge/index.js';
-import { logger } from '../logger/index.js';
+import { logger, setLogLevel } from '../logger/index.js';
 import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
-import { stepDirName, type PreflightRecord } from '../store/index.js';
+import { stepDirName, TraceWriter, type PreflightRecord } from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { readFlag } from './args.js';
+import { createLlmTrace } from './llm-trace.js';
 
 interface PointGroup {
   pointId: string;
@@ -228,6 +229,7 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfigFromEnv();
+  setLogLevel(config.log.level);
   const points: VerificationPoint[] = parsePoints(await readJson(pointsPath));
   const planRaw = await readJson(join(runDir, 'plan.json'));
   const groups = parseGroups(planRaw);
@@ -252,8 +254,13 @@ async function main(): Promise<void> {
   const needsVision = points.some((point) =>
     point.assertions.some((assertion) => assertion.kind === 'visual'),
   );
+  // 视觉判卷的模型调用也进同一条 trace（docs/05 §3.10）：judge 在 run 之后追加，seq 续写
+  const llmTrace = createLlmTrace({ level: config.log.llmTrace });
+  llmTrace.attach(new TraceWriter(join(runDir, 'trace.jsonl')));
   const vision: VisionJudge | undefined = needsVision
-    ? createVisionJudge(createInference(config.vision, { label: 'VISION_MODEL' }))
+    ? createVisionJudge(
+        createInference(config.vision, { label: 'VISION_MODEL', onCall: llmTrace.onCall }),
+      )
     : undefined;
   if (needsVision) logger.info('视觉断言：已启用（模型 ' + (config.vision.model ?? '?') + '）');
 

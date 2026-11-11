@@ -4,10 +4,11 @@
  * 唯一同时碰 device 和 store 的包（docs/04 §4.2 承重墙 1）。
  * 每步：执行动作（可选）→ 观测 → 落盘；任一步失败立即停并标记 failed。
  */
-import type { LayoutNode, PlannedAction, Point, Step } from '../contracts/index.js';
+import type { LayoutNode, PlannedAction, Point, Step, TraceSink } from '../contracts/index.js';
 import type { DevicePort } from '../device/port.js';
 import { executeAction } from '../actions/index.js';
-import { findBlockingOverlay, findElementCenter, signatureOf } from '../perception/index.js';
+import { findBlockingOverlay, findElementCenter, flatten, signatureOf } from '../perception/index.js';
+import { describeAction } from '../plan/index.js';
 import type { FileStore, RunRecord, StepArtifacts } from '../store/index.js';
 
 /** 步骤契约在 contracts（docs/05 §2.6）；这里转出去，调用方不必知道它搬过家。 */
@@ -149,6 +150,8 @@ export interface OverlayOptions {
 
 export interface RunOptions {
   onStep?: (result: StepResult) => void;
+  /** 运行日志出口（docs/05 §3.10）：动作 / 观测事件，cli 接到 trace.jsonl */
+  onEvent?: TraceSink;
   /**
    * 分段执行时置 false：由调用方在所有分段跑完后统一收尾。
    * cli 需要在定点之间插导航，只能一段一段调 runSteps，不能每段都写 completed。
@@ -284,23 +287,59 @@ export async function runSteps(
   options: RunOptions = {},
 ): Promise<RunResult> {
   const results: StepResult[] = [];
+  let previousSignature: string | undefined;
 
   for (const step of steps) {
     // 放在 try 外面：步骤失败时也要把「取证前关过浮层」这类痕迹带出去，否则排查时看不到画面被动过
     const notes: string[] = [];
     try {
-      if (options.overlay === undefined) {
-        if (step.action !== undefined) await performAction(ctx.device, step.action);
-      } else {
-        if (step.action !== undefined) await runAction(ctx.device, step.action, options.overlay, notes);
-        // 取证前再确认一次：动作后新弹的浮层不能进证据（docs/05 §3.3.2）
-        await dismissOverlay(ctx.device, options.overlay, notes, []);
+      const actionStartedAt = Date.now();
+      let actionError: string | undefined;
+      try {
+        if (options.overlay === undefined) {
+          if (step.action !== undefined) await performAction(ctx.device, step.action);
+        } else {
+          if (step.action !== undefined) await runAction(ctx.device, step.action, options.overlay, notes);
+          // 取证前再确认一次：动作后新弹的浮层不能进证据（docs/05 §3.3.2）
+          await dismissOverlay(ctx.device, options.overlay, notes, []);
+        }
+      } catch (error) {
+        actionError = error instanceof Error ? error.message : String(error);
+        throw error;
+      } finally {
+        // 动作失败也要留痕：日志里看不到「试过但炸了」，排查时只能猜
+        if (step.action !== undefined) {
+          const actionEvent = {
+            kind: 'action' as const,
+            step: step.index,
+            action: describeAction(step.action),
+            ok: actionError === undefined,
+            ms: Date.now() - actionStartedAt,
+          };
+          options.onEvent?.(
+            actionError === undefined ? actionEvent : { ...actionEvent, error: actionError },
+          );
+        }
       }
+      const captureStartedAt = Date.now();
       const capture = await captureStable(ctx.device);
+      const captureMs = Date.now() - captureStartedAt;
       const unstable = capture.layout !== null && !capture.stable;
       if (unstable) {
         notes.push('取证期间页面仍在变化（' + STABLE_ROUNDS + ' 轮布局树签名不一致）');
       }
+      const signature = capture.layout === null ? undefined : signatureOf(capture.layout);
+      const observeEvent = {
+        kind: 'observe' as const,
+        step: step.index,
+        layoutNodes: capture.layout === null ? 0 : flatten(capture.layout).length,
+        ms: captureMs,
+        changed: signature !== undefined && previousSignature !== undefined && signature !== previousSignature,
+      };
+      options.onEvent?.(
+        signature === undefined ? observeEvent : { ...observeEvent, page: signature },
+      );
+      if (signature !== undefined) previousSignature = signature;
       const artifacts = await ctx.store.saveStep(ctx.run, {
         index: step.index,
         intent: step.intent,

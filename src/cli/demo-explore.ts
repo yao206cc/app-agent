@@ -15,7 +15,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadConfigFromEnv } from '../config/index.js';
-import type { ExploreDecision, ExploreSummary, PlannedAction } from '../contracts/index.js';
+import type {
+  ExploreAnomaly,
+  ExploreDecision,
+  ExploreSummary,
+  PlannedAction,
+  TraceSink,
+} from '../contracts/index.js';
 import { discoverDevices, selectDevice } from '../device/discovery.js';
 import type { DevicePort } from '../device/port.js';
 import { createDevice } from '../device/registry.js';
@@ -33,7 +39,7 @@ import {
   type InventoryBuilder,
 } from '../explore/index.js';
 import { createInference, InferenceConfigError } from '../inference/index.js';
-import { logger } from '../logger/index.js';
+import { logger, setLogLevel } from '../logger/index.js';
 import { signatureOf } from '../perception/index.js';
 import { describeAction, planAction } from '../plan/index.js';
 import { runSteps } from '../runner/index.js';
@@ -45,6 +51,7 @@ import { readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { readDecisions } from './explore-replay.js';
 import { runPreflight } from './preflight.js';
 import { readSession } from './session.js';
+import { createLlmTrace } from './llm-trace.js';
 
 /** 探索动作的 intent 前缀：证据目录里一眼看出这是探索动作，不是定点断言。 */
 const INTENT_PREFIX = '探索：';
@@ -98,6 +105,7 @@ async function recordPage(
   stepIndex: number,
   errorPatterns: string[],
   screenshotPath: string | undefined,
+  onAnomaly?: (anomaly: ExploreAnomaly) => void,
 ): Promise<void> {
   const page = inventory.recordPage({
     signature: observation.signature,
@@ -107,11 +115,13 @@ async function recordPage(
     screenshotPath,
   });
   if (page.visits > 1 || page.errorTexts.length === 0) return;
-  inventory.recordAnomaly({
+  const anomaly: ExploreAnomaly = {
     kind: 'error-text',
     stepIndex,
     detail: '页面「' + (page.title ?? page.signature) + '」命中错误文案：' + page.errorTexts.join(' / '),
-  });
+  };
+  inventory.recordAnomaly(anomaly);
+  onAnomaly?.(anomaly);
 }
 
 interface ExecutedStep {
@@ -146,9 +156,14 @@ async function executeStep(
   intent: string,
   action: PlannedAction,
   overlay: { dismissTexts: string[]; keepTexts: string[] },
+  onEvent?: TraceSink,
 ): Promise<ExecutedStep> {
   const step = planAction(index, INTENT_PREFIX + intent, action);
-  const result = await runSteps([step], { run, device, store }, { finishRun: false, overlay });
+  const result = await runSteps(
+    [step],
+    { run, device, store },
+    onEvent === undefined ? { finishRun: false, overlay } : { finishRun: false, overlay, onEvent },
+  );
   const stepResult = result.steps[0];
   if (stepResult === undefined) throw new Error('执行结果为空：runSteps 没返回这一步（不应发生）');
   if (!stepResult.ok) {
@@ -163,6 +178,7 @@ async function executeStep(
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const config = loadConfigFromEnv();
+  setLogLevel(config.log.level);
   const envRequest = readEnvironmentRequest(argv, config.environment);
   const replayId = readFlag(argv, 'replay');
   const maxSteps = readPositiveInt(argv, 'max-steps', config.explore.maxSteps);
@@ -175,6 +191,8 @@ async function main(): Promise<void> {
   }
 
   // 决策来源在连设备之前建好：模型配不全就立刻退出，不浪费一轮真机
+  // 模型对话打印在 run 建好前就要可用：先只打控制台，attach 之后再落 trace
+  const llmTrace = createLlmTrace({ level: config.log.llmTrace, currentStep: () => stepIndex });
   let decider: Decider;
   let replayByStep: Map<number, ExploreDecision> | undefined;
   let replayLastStep: number | undefined;
@@ -185,7 +203,10 @@ async function main(): Promise<void> {
     replayLastStep = Math.max(...decisions.map((decision) => decision.stepIndex));
     logger.info('重放 ' + replayId + '：' + decisions.length + ' 步决策，不调模型');
   } else {
-    const inference = createInference(config.reasoning, { label: 'REASONING_MODEL' });
+    const inference = createInference(config.reasoning, {
+      label: 'REASONING_MODEL',
+      onCall: llmTrace.onCall,
+    });
     // createInference 已校验 model 必填，这里只是把可选类型收窄
     const modelName = config.reasoning.model ?? 'REASONING_MODEL';
     decider = createModelDecider({
@@ -229,6 +250,20 @@ async function main(): Promise<void> {
 
   const store = new FileStore(config.run.runsDir);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
+  const trace = store.createTrace(run);
+  llmTrace.attach(trace);
+  const onEvent: TraceSink = (draft) => {
+    trace.write(draft);
+  };
+  trace.write({
+    kind: 'run.start',
+    detail: 'runId=' + run.runId + ' device=' + choice.serial + ' bundle=' + config.app.bundleName,
+  });
+  trace.write({
+    kind: 'preflight',
+    ok: preflight.ok,
+    detail: preflight.ok ? '通过' : preflight.reasons.join('；'),
+  });
   await store.setPreflight(run, preflight);
   if (environment !== undefined) await store.setEnvironment(run, environment);
 
@@ -258,6 +293,16 @@ async function main(): Promise<void> {
   logger.info('前置检查：通过');
 
   const inventory = createInventory(run.runId);
+  /** 记异常：既进 pages.json，也进 trace（docs/05 §3.10） */
+  const recordAnomaly = (anomaly: ExploreAnomaly): void => {
+    inventory.recordAnomaly(anomaly);
+    trace.write({
+      kind: 'anomaly',
+      step: anomaly.stepIndex,
+      anomaly: anomaly.kind,
+      detail: anomaly.detail,
+    });
+  };
   const history: ExploreHistoryEntry[] = [];
   const triedByPage = new Map<string, Set<string>>();
   /** 触发过受控出界的入口：回到 App 后不再重复进（模型对「点进去过」没有记忆） */
@@ -286,7 +331,7 @@ async function main(): Promise<void> {
       ability: config.app.ability,
     });
     if (!recovered.ok) throw new Error('出界无法回退：' + (recovered.detail ?? '未知原因'));
-    inventory.recordAnomaly({
+    recordAnomaly({
       kind: 'left-app',
       stepIndex: current.enteredAtStep,
       detail:
@@ -304,6 +349,11 @@ async function main(): Promise<void> {
     });
     spent.add(current.triggerKey);
     excursion = null;
+    trace.write({
+      kind: 'offapp.exit',
+      step: stepIndex,
+      detail: '已回到被测 App（' + (recovered.recoveredBy ?? '?') + '）',
+    });
     const next = await observe(device);
     observation = next;
     await recordPage(
@@ -312,6 +362,7 @@ async function main(): Promise<void> {
       stepIndex,
       errorPatterns,
       await capturePageShot(device, pagesDir, next.signature),
+      recordAnomaly,
     );
   };
 
@@ -326,6 +377,7 @@ async function main(): Promise<void> {
       START_STEP,
       errorPatterns,
       await capturePageShot(device, pagesDir, observation.signature),
+      recordAnomaly,
     );
 
     // 收尾条件全在循环体内（预算 / 重放耗尽 / 无路可走），所以不写循环条件
@@ -362,6 +414,11 @@ async function main(): Promise<void> {
             enteredAtStep: Math.max(START_STEP, stepIndex - 1),
           };
           excursions += 1;
+          trace.write({
+            kind: 'offapp.enter',
+            step: stepIndex,
+            detail: '前台变成 ' + excursion.packageName + '（触发 ' + excursion.triggerKey + '）',
+          });
           logger.warn(
             '受控出界：前台是 ' +
               excursion.packageName +
@@ -451,6 +508,7 @@ async function main(): Promise<void> {
           offAppIntent,
           offAppDecision.chosen,
           overlay,
+          onEvent,
         );
         const offAppKey = actionKeyOf(offAppDecision.chosen);
         offAppTried.add(offAppKey);
@@ -469,7 +527,7 @@ async function main(): Promise<void> {
       if (excursion !== null) {
         // 自己回来了（模型点了返回 / 选择器确认后自动返回）：正常收尾
         const finished = excursion;
-        inventory.recordAnomaly({
+        recordAnomaly({
           kind: 'left-app',
           stepIndex: finished.enteredAtStep,
           detail:
@@ -483,6 +541,11 @@ async function main(): Promise<void> {
         });
         spent.add(finished.triggerKey);
         excursion = null;
+        trace.write({
+          kind: 'offapp.exit',
+          step: stepIndex,
+          detail: '模型自行回到被测 App（' + finished.steps + ' 步）',
+        });
         observation = await observe(device);
         await recordPage(
           inventory,
@@ -490,6 +553,7 @@ async function main(): Promise<void> {
           stepIndex,
           errorPatterns,
           await capturePageShot(device, pagesDir, observation.signature),
+          recordAnomaly,
         );
         continue;
       }
@@ -518,7 +582,7 @@ async function main(): Promise<void> {
         logger.info('第 ' + stepIndex + ' 步：本页已无新动作，按返回键离开');
       }
 
-      const executed = await executeStep(device, store, run, stepIndex, intent, action, overlay);
+      const executed = await executeStep(device, store, run, stepIndex, intent, action, overlay, onEvent);
       const actionKey = actionKeyOf(action);
       lastActionKey = actionKey;
       history.push({
@@ -530,7 +594,7 @@ async function main(): Promise<void> {
       tried.add(actionKey);
 
       if (executed.unstable) {
-        inventory.recordAnomaly({
+        recordAnomaly({
           kind: 'unstable',
           stepIndex,
           detail: '取证期间页面仍在变化（3 轮布局树签名不一致）',
@@ -538,13 +602,20 @@ async function main(): Promise<void> {
       }
       const samePage = executed.next.signature === observation.signature;
       if (samePage) {
-        inventory.recordAnomaly({
+        recordAnomaly({
           kind: 'no-change',
           stepIndex,
           detail: '动作「' + actionKey + '」执行成功但页面没变',
         });
       }
-      await recordPage(inventory, executed.next, stepIndex, errorPatterns, executed.screenshotPath);
+      await recordPage(
+        inventory,
+        executed.next,
+        stepIndex,
+        errorPatterns,
+        executed.screenshotPath,
+        recordAnomaly,
+      );
 
       observation = executed.next;
       stepIndex += 1;
@@ -559,6 +630,11 @@ async function main(): Promise<void> {
     if (excursion !== null) await forceBack('探索收尾');
   } catch (error) {
     // 决策失败 / 执行失败：把已经攒到的页面清单落盘，再让 run 停在 failed
+    trace.write({
+      kind: 'run.end',
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    });
     await store.saveInventory(run, inventory.toJson());
     await store.finish(run, 'failed');
     throw error;
@@ -572,6 +648,7 @@ async function main(): Promise<void> {
   }
   const pagesPath = await store.saveInventory(run, inventory.toJson());
   await store.setExplore(run, summary);
+  trace.write({ kind: 'run.end', ok: true, detail: 'stopReason=' + stopReason });
   await store.finish(run, 'completed');
 
   const result = inventory.toJson();
@@ -592,6 +669,7 @@ async function main(): Promise<void> {
     logger.warn('异常[' + anomaly.kind + '] 第 ' + anomaly.stepIndex + ' 步：' + anomaly.detail);
   }
   logger.info('运行目录：' + join(config.run.runsDir, run.runId));
+  logger.info('运行日志：' + trace.filePath);
 }
 
 main().catch((error: unknown) => {

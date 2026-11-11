@@ -71,6 +71,34 @@ const DEFAULT_LABEL = 'REASONING_MODEL';
 export interface CreateInferenceOptions {
   /** 配置前缀，只用于报错信息（VISION_MODEL / REASONING_MODEL），不影响调用 */
   label?: string;
+  /**
+   * 每次调用的观测出口（docs/05 §3.10）：cli 接到 trace / 控制台。
+   * 本包不依赖 store，只发事件；抛错时也发一条 phase=error。
+   */
+  onCall?: (event: InferenceCallEvent) => void;
+}
+
+/** 一次模型调用的观测事件。messages 原样带上，由调用方决定打印多少。 */
+export interface InferenceCallEvent {
+  phase: 'request' | 'response' | 'error';
+  model: string;
+  messages: ChatMessage[];
+  ms?: number;
+  usage?: TokenUsage;
+  text?: string;
+  /** 部分模型（reasoner 系列）会返回 reasoning_content；没有就不填，不伪造 */
+  reasoning?: string;
+  error?: string;
+}
+
+/** 读 `reasoning_content`：OpenAI 兼容协议没有这个字段，只能按未知对象收窄。 */
+function reasoningOf(message: unknown): string | undefined {
+  if (typeof message !== 'object' || message === null) return undefined;
+  const record = message as Record<string, unknown>;
+  const value = record.reasoning_content;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
 }
 
 /** 把本包的窄类型翻成 SDK 的联合类型：逐分支构造，不用 as 断言。 */
@@ -128,6 +156,7 @@ export function createInference(
   }
 
   const sdk = new OpenAI({ baseURL: baseUrl, apiKey });
+  const onCall = options.onCall;
 
   const client: InferenceClient = {
     async complete(messages, options) {
@@ -139,30 +168,53 @@ export function createInference(
         throw new Error('messages 为空：至少给一条 system 或 user 消息');
       }
       const timeoutMs = options?.timeoutMs;
-      const response = await sdk.chat.completions.create(
-        {
+      const startedAt = Date.now();
+      onCall?.({ phase: 'request', model, messages });
+      try {
+        const response = await sdk.chat.completions.create(
+          {
+            model,
+            messages: messages.map(toSdkMessage),
+            temperature: options?.temperature ?? DEFAULT_TEMPERATURE,
+            max_tokens: options?.maxTokens ?? DEFAULT_MAX_TOKENS,
+          },
+          timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) },
+        );
+        const message = response.choices[0]?.message;
+        const content = message?.content;
+        if (typeof content !== 'string' || content.trim() === '') {
+          throw new Error('模型返回空内容：不返回空串，避免下游把空当合法（model=' + model + '）');
+        }
+        logger.debug('模型返回 ' + content.length + ' 字符（model=' + model + '）');
+        const usage = response.usage;
+        const result: CompletionResult =
+          usage === undefined || usage === null
+            ? { text: content }
+            : {
+                text: content,
+                usage: {
+                  promptTokens: usage.prompt_tokens,
+                  completionTokens: usage.completion_tokens,
+                  totalTokens: usage.total_tokens,
+                },
+              };
+        const reasoning = reasoningOf(message);
+        const event: InferenceCallEvent = {
+          phase: 'response',
           model,
-          messages: messages.map(toSdkMessage),
-          temperature: options?.temperature ?? DEFAULT_TEMPERATURE,
-          max_tokens: options?.maxTokens ?? DEFAULT_MAX_TOKENS,
-        },
-        timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) },
-      );
-      const content = response.choices[0]?.message?.content;
-      if (typeof content !== 'string' || content.trim() === '') {
-        throw new Error('模型返回空内容：不返回空串，避免下游把空当合法（model=' + model + '）');
+          messages,
+          ms: Date.now() - startedAt,
+          text: content,
+        };
+        if (result.usage !== undefined) event.usage = result.usage;
+        if (reasoning !== undefined) event.reasoning = reasoning;
+        onCall?.(event);
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        onCall?.({ phase: 'error', model, messages, ms: Date.now() - startedAt, error: message });
+        throw error;
       }
-      logger.debug('模型返回 ' + content.length + ' 字符（model=' + model + '）');
-      const usage = response.usage;
-      if (usage === undefined || usage === null) return { text: content };
-      return {
-        text: content,
-        usage: {
-          promptTokens: usage.prompt_tokens,
-          completionTokens: usage.completion_tokens,
-          totalTokens: usage.total_tokens,
-        },
-      };
     },
   };
   return client;

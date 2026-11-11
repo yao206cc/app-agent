@@ -30,11 +30,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadConfigFromEnv, type AppConfig } from '../config/index.js';
-import type { ElementSelector, Point, Step, VerificationPoint } from '../contracts/index.js';
+import type { ElementSelector, Point, Step, TraceDraft, VerificationPoint } from '../contracts/index.js';
 import { discoverDevices, selectDevice } from '../device/discovery.js';
 import type { DevicePort } from '../device/port.js';
 import { createDevice } from '../device/registry.js';
-import { logger } from '../logger/index.js';
+import { logger, setLogLevel } from '../logger/index.js';
 import { planPoints } from '../plan/index.js';
 import { runSteps, type StepResult } from '../runner/index.js';
 import { matchSelector } from '../selector/index.js';
@@ -310,6 +310,7 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfigFromEnv();
+  setLogLevel(config.log.level);
   // 环境切换参数在这里一次校验完：非法就在连设备之前退出，不浪费一轮真机（docs/05 §3.8）
   const envRequest = readEnvironmentRequest(argv, config.environment);
   const all = parsePoints(await readPoints(pointsPath));
@@ -383,6 +384,14 @@ async function main(): Promise<void> {
   const store = new FileStore(config.run.runsDir);
   const stateStore = new StateStore(config.run.statesDir, config.app.bundleName);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
+  const trace = store.createTrace(run);
+  trace.write({
+    kind: 'run.start',
+    detail: 'runId=' + run.runId + ' device=' + choice.serial + ' bundle=' + config.app.bundleName,
+  });
+  const onEvent = (draft: TraceDraft): void => {
+    trace.write(draft);
+  };
   await writeFile(
     join(config.run.runsDir, run.runId, 'plan.json'),
     JSON.stringify(plan, null, 2),
@@ -431,7 +440,21 @@ async function main(): Promise<void> {
         continue;
       }
       for (const step of nav.byPoint.get(group.pointId) ?? []) {
-        await runNav(device, step, undefined, '[' + group.pointId + '] 导航');
+        const label = '[' + group.pointId + '] 导航';
+        const startedAt = Date.now();
+        try {
+          await runNav(device, step, undefined, label);
+          trace.write({ kind: 'action', action: label, ok: true, ms: Date.now() - startedAt });
+        } catch (error) {
+          trace.write({
+            kind: 'action',
+            action: label,
+            ok: false,
+            ms: Date.now() - startedAt,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
       }
 
       const steps: Step[] = [];
@@ -455,6 +478,7 @@ async function main(): Promise<void> {
             for (const note of stepResult.notes ?? []) logger.info('    ' + note);
           },
           finishRun: false,
+          onEvent,
           overlay: {
             dismissTexts: config.overlay.dismissTexts,
             keepTexts: assertionTexts(pointById.get(group.pointId)),
@@ -471,11 +495,19 @@ async function main(): Promise<void> {
     }
   } catch (error) {
     // 导航失败这类异常发生在 runSteps 之外：必须自己收尾，否则 run.json 永远停在 running
+    trace.write({
+      kind: 'run.end',
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    });
     await store.finish(run, 'failed');
     throw error;
   }
 
-  if (!failed) await store.finish(run, 'completed');
+  if (!failed) {
+    trace.write({ kind: 'run.end', ok: true, detail: 'completed' });
+    await store.finish(run, 'completed');
+  }
 
   for (const group of preflightPassed ? plan.groups : []) {
     const ok = group.stepIndexes.filter((index) => done.has(index)).length;
