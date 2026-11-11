@@ -261,6 +261,8 @@ export async function runGoal(
   let scrollRetryUsed = false;
   /** 下一次决策要带的修正提示（重问滚动格式） */
   let retryHint: string | undefined;
+  /** 期间被安全护栏挡住的入口（去结算 / 删除……）：收尾时把 not-found 升级为 blocked */
+  let guardBlockedNote: string | undefined;
   let observation = await observe(device);
   if (observation.layout === null) {
     return {
@@ -316,8 +318,11 @@ export async function runGoal(
   ): Promise<CoverageVerdict> => {
     const verdict = await judgeNow();
     if (verdict.status === 'verified' || verdict.status === 'blocked') return verdict;
-    if (fallback === 'blocked') {
-      return { ...verdict, status: 'blocked', reason: reason + '；' + verdict.reason };
+    // 期间有入口被安全护栏挡住：到不了不等于没实现，最终结论升级为 blocked（docs/05 §3.12）
+    const guarded = fallback === 'not-found' && guardBlockedNote !== undefined;
+    if (fallback === 'blocked' || guarded) {
+      const extra = guarded ? '；有入口被安全护栏挡住（到不了，不等于没实现）：' + guardBlockedNote : '';
+      return { ...verdict, status: 'blocked', reason: reason + extra + '；' + verdict.reason };
     }
     verdict.reason = reason + '；' + verdict.reason;
     return verdict;
@@ -587,6 +592,7 @@ export async function runGoal(
           }
           // 模型没给出可执行候选：先按「回上一页」兜底一次（每页只兜一次）
           logger.warn('第 ' + stepIndex + ' 步：' + error.message);
+          if (error.guardBlocked) guardBlockedNote = error.message;
           if (blockedKeys.has(actionKeyOf(BACK_ACTION))) {
             const reason = '本页已无新动作（' + error.message + '；返回也试过）';
             // 入口存在但被安全护栏挡住 = 到不了，不能写成「没找到」（docs/05 §3.12）
