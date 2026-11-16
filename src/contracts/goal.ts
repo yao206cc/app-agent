@@ -9,6 +9,32 @@ import type { ExploreCandidate } from './explore.js';
 import type { Assertion } from './point.js';
 import type { Verdict } from './verdict.js';
 
+/**
+ * 判据锚点（docs/05 §3.12 / docs/09 R25）。
+ *
+ * 目标点名页面 / 状态时，必须给出「证明当前就在这个页面」的元素。
+ * 只做确定性校验：anchor.element 必须能在当前页面观测里找到同名文案。
+ */
+export interface GoalAnchor {
+  /** 页面 / 状态名（人话，如「结算页」「购物车编辑态」） */
+  page: string;
+  /** 该页独有元素文案：找不到就说明判据不是在目标页面上通过的 */
+  element: string;
+}
+
+/** 锚点判定：pass 当前页面有锚点元素 / miss 没有 / missing 目标点名了页面但解析没给锚点。 */
+export type AnchorStatus = 'pass' | 'miss' | 'missing';
+
+/** 锚点结论（随 CoverageVerdict 落盘）：报告要能看出 verified 是在哪个页面上判的。 */
+export interface CoverageAnchor {
+  /** 目标声明的页面 / 状态；missing 时没有（解析没给锚点） */
+  page?: string;
+  /** 该页独有元素文案；missing 时没有 */
+  element?: string;
+  status: AnchorStatus;
+  reason: string;
+}
+
 /** 一个可探索的目标：一句话目标或 PRD 拆出来的一条需求。 */
 export interface GoalSpec {
   id: string;
@@ -19,6 +45,8 @@ export interface GoalSpec {
   hints?: string[];
   /** 明确禁止的动作文案（支付 / 下单 / 删除…），命中即丢弃 */
   forbidden?: string[];
+  /** 判据锚点：目标点名页面 / 状态时必填（docs/09 R25） */
+  anchor?: GoalAnchor;
   source: { kind: 'goal' | 'prd'; ref: string };
 }
 
@@ -67,6 +95,8 @@ export interface CoverageVerdict {
   scope?: CoverageScope;
   /** judge 逐条断言的结论，便于复核 */
   verdicts?: Verdict[];
+  /** 判据锚点结论：verified 但锚点 miss / missing 时已降级为 uncertain（docs/09 R25） */
+  anchor?: CoverageAnchor;
 }
 
 /**

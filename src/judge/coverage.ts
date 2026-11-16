@@ -8,13 +8,16 @@
  * 「在搜索范围内没找到符合 PRD 的表现」，不许写「功能没做」。
  */
 import type {
+  CoverageAnchor,
   CoverageScope,
   CoverageStatus,
   CoverageVerdict,
   GoalSpec,
+  LayoutNode,
   VerificationPoint,
   Verdict,
 } from '../contracts/index.js';
+import { matchSelector } from '../selector/index.js';
 import { judgePoint, type Observation, type VisionJudge } from './index.js';
 
 export interface GoalJudgeInput {
@@ -46,6 +49,52 @@ export function goalSatisfied(verdicts: Verdict[]): boolean {
   return verdicts.length > 0 && verdicts.every((verdict) => verdict.status === 'pass');
 }
 
+/**
+ * 目标点名页面 / 状态的启发式：objective 里出现「页」或「态」。
+ * 只用于「该有锚点却没有」的提示，不参与判据（docs/09 R25）。
+ */
+const PAGE_NAMING = /[页态]/;
+
+/**
+ * 判据锚点校验（docs/05 §3.12 / docs/09 R25）：确定性，不调模型。
+ *
+ * - 有 anchor：在布局树里找 anchor.element，找到 pass，找不到 miss
+ * - 没 anchor 但目标点名页面 / 状态：missing（解析漏了，verified 不可信）
+ * - 没 anchor 也没点名页面：不产出（undefined，老数据行为不变）
+ */
+export function checkAnchor(goal: GoalSpec, layout: LayoutNode | null): CoverageAnchor | undefined {
+  const anchor = goal.anchor;
+  if (anchor === undefined) {
+    if (!PAGE_NAMING.test(goal.objective)) return undefined;
+    return {
+      status: 'missing',
+      reason: '目标点名了页面 / 状态，解析却没给判据锚点',
+    };
+  }
+  if (layout === null) {
+    return {
+      page: anchor.page,
+      element: anchor.element,
+      status: 'miss',
+      reason: '拿不到布局树：无法确认当前在「' + anchor.page + '」',
+    };
+  }
+  const hits = matchSelector(layout, { text: anchor.element });
+  return hits.length > 0
+    ? {
+        page: anchor.page,
+        element: anchor.element,
+        status: 'pass',
+        reason: '当前页面有「' + anchor.element + '」：确认在「' + anchor.page + '」',
+      }
+    : {
+        page: anchor.page,
+        element: anchor.element,
+        status: 'miss',
+        reason: '当前页面没有「' + anchor.element + '」：不能确认在「' + anchor.page + '」',
+      };
+}
+
 function uniqueEvidence(verdicts: Verdict[]): string[] {
   const seen = new Set<string>();
   const paths: string[] = [];
@@ -70,6 +119,8 @@ export function coverageOf(input: {
   verdicts: Verdict[];
   scope?: CoverageScope;
   requirementId?: string;
+  /** 判据锚点结论：verified 但锚点不是 pass 时降级为 uncertain（docs/09 R25） */
+  anchor?: CoverageAnchor;
 }): CoverageVerdict {
   const { goal, verdicts } = input;
   const verdict: CoverageVerdict = {
@@ -82,6 +133,7 @@ export function coverageOf(input: {
   };
   if (input.requirementId !== undefined) verdict.requirementId = input.requirementId;
   if (input.scope !== undefined) verdict.scope = input.scope;
+  if (input.anchor !== undefined) verdict.anchor = input.anchor;
 
   const blocked = verdicts.filter((item) => item.status === 'blocked');
   if (blocked.length > 0) {
@@ -114,6 +166,12 @@ export function coverageOf(input: {
 
   verdict.status = 'verified';
   verdict.reason = '全部 ' + verdicts.length + ' 条判据通过';
+  // 判据全过但锚点没命中：判据可能是在别的页面上通过的，不给假 verified（docs/09 R25）
+  if (input.anchor !== undefined && input.anchor.status !== 'pass') {
+    verdict.status = 'uncertain';
+    verdict.reason =
+      '判据全部通过，但' + input.anchor.reason + '——判据可能是在别的页面上通过的（docs/09 R25）';
+  }
   return verdict;
 }
 
@@ -134,6 +192,8 @@ export async function judgeGoal(
   const mapped: Parameters<typeof coverageOf>[0] = { goal: input.goal, verdicts };
   if (input.scope !== undefined) mapped.scope = input.scope;
   if (input.requirementId !== undefined) mapped.requirementId = input.requirementId;
+  const anchor = checkAnchor(input.goal, input.observation.layout);
+  if (anchor !== undefined) mapped.anchor = anchor;
   return coverageOf(mapped);
 }
 

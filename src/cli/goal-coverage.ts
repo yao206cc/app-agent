@@ -99,6 +99,18 @@ function describeScope(verdict: CoverageVerdict): string {
   return '搜索范围：' + scope.steps + ' 步 / ' + scope.pages + ' 个页面 / 试过 ' + actions + recoveries;
 }
 
+/** 判据锚点一行：verified 但锚点没命中时，这里必须能看出「判据是在哪判的」（docs/09 R25）。 */
+function describeAnchor(verdict: CoverageVerdict): string | undefined {
+  const anchor = verdict.anchor;
+  if (anchor === undefined) return undefined;
+  const label = anchor.status === 'pass' ? '通过' : anchor.status === 'miss' ? '未命中' : '缺失';
+  const where =
+    anchor.page === undefined
+      ? '（未声明页面）'
+      : anchor.page + (anchor.element === undefined ? '' : ' · ' + anchor.element);
+  return '锚点：' + where + '（' + label + '）';
+}
+
 /** 控制台覆盖矩阵：一行一条目标，四态固定中文名。 */
 export function printCoverage(report: CoverageReport): void {
   logger.info('覆盖结论：' + report.goals.length + ' 条目标（来源 ' + report.source.ref + '）');
@@ -116,6 +128,8 @@ export function printCoverage(report: CoverageReport): void {
     logger.info('     原因：' + verdict.reason);
     // blocked 的触发条件明细（步数上限 / 被挡入口 / 判据不通过）：主因在 reason，明细逐行展开
     for (const detail of verdict.details ?? []) logger.info('     · ' + detail);
+    const anchorLine = describeAnchor(verdict);
+    if (anchorLine !== undefined) logger.info('     ' + anchorLine);
     if (verdict.status !== 'verified') {
       logger.info('     ' + describeScope(verdict));
     }
@@ -125,6 +139,12 @@ export function printCoverage(report: CoverageReport): void {
     ' / ',
   );
   logger.info('汇总：' + summary);
+  const anchorIssues = report.goals.filter(
+    (verdict) => verdict.anchor !== undefined && verdict.anchor.status !== 'pass',
+  ).length;
+  if (anchorIssues > 0) {
+    logger.info('锚点问题：' + anchorIssues + ' 条（判据可能不是在目标页面上通过的，见 docs/09 R25）');
+  }
 
   const matrix = report.requirementCoverage;
   if (matrix === undefined || matrix.length === 0) return;

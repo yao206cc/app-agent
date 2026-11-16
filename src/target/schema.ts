@@ -8,6 +8,7 @@
 import type {
   Assertion,
   ElementSelector,
+  GoalAnchor,
   GoalSpec,
   PlannedAction,
   Point,
@@ -263,6 +264,19 @@ interface GoalBody {
   successCriteria: Assertion[];
   hints?: string[];
   forbidden?: string[];
+  anchor?: GoalAnchor;
+}
+
+/**
+ * 判据锚点（docs/05 §3.12 / docs/09 R25）。
+ * page / element 都不许空：只写页面名不写元素，等于没锚定（judge 无法确定性校验）。
+ */
+function parseAnchor(value: unknown, path: string): GoalAnchor {
+  const raw = asRecord(value, path);
+  return {
+    page: asString(raw.page, path + '.page').trim(),
+    element: asString(raw.element, path + '.element').trim(),
+  };
 }
 
 function parseGoalBody(raw: Json, path: string): GoalBody {
@@ -272,6 +286,7 @@ function parseGoalBody(raw: Json, path: string): GoalBody {
   };
   if (raw.hints !== undefined) body.hints = parseStringList(raw.hints, path + '.hints');
   if (raw.forbidden !== undefined) body.forbidden = parseStringList(raw.forbidden, path + '.forbidden');
+  if (raw.anchor !== undefined) body.anchor = parseAnchor(raw.anchor, path + '.anchor');
   return body;
 }
 

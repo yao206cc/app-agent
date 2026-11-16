@@ -15,11 +15,14 @@ export type {
   ExploreSummary,
 } from './explore.js';
 export type {
+  AnchorStatus,
+  CoverageAnchor,
   CoverageReport,
   CoverageScope,
   CoverageStatus,
   CoverageVerdict,
   GoalDecision,
+  GoalAnchor,
   GoalSpec,
   Requirement,
   RequirementCoverage,

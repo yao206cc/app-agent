@@ -75,6 +75,15 @@ export function buildGoalPrompt(input: GoalDecideInput, elements: UiElement[]): 
   for (const criterion of input.goal.successCriteria) {
     lines.push('- ' + describeAssertion(criterion));
   }
+  if (input.goal.anchor !== undefined) {
+    lines.push(
+      '页面锚点：' +
+        input.goal.anchor.page +
+        ' · 「' +
+        input.goal.anchor.element +
+        '」（判据必须在这个页面上验证）',
+    );
+  }
   if (input.goal.hints !== undefined && input.goal.hints.length > 0) {
     lines.push('线索（入口 / 页面名）：' + input.goal.hints.join(' / '));
   }
