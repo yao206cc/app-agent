@@ -117,7 +117,14 @@ export function withAnchorUniqueness(verdict: CoverageVerdict, pages: PageTexts[
   const element = anchor.element;
   if (element === undefined) return verdict;
   if (pages.length === 0) return { ...verdict, anchor: { ...anchor, uniqueness: 'unknown' } };
-  const hits = pages.filter((page) => page.texts.some((text) => text.includes(element)));
+  // 同一页面会被观察多次（每步一次），必须先按指纹去重：否则「本页出现 3 次」会被误判成「3 个页面都有」
+  const seen = new Set<string>();
+  const uniquePages = pages.filter((page) => {
+    if (seen.has(page.signature)) return false;
+    seen.add(page.signature);
+    return true;
+  });
+  const hits = uniquePages.filter((page) => page.texts.some((text) => text.includes(element)));
   if (hits.length <= 1) return { ...verdict, anchor: { ...anchor, uniqueness: 'unique' } };
   return {
     ...verdict,
