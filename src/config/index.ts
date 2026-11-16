@@ -77,6 +77,8 @@ export interface AppConfig {
     maxModelCalls: number;
     modelTimeoutMs: number;
     blockTexts: string[];
+    /** EXPLORE_RELAXED_TEXTS：只在 uat / test 从 blockTexts 里放行的条目（精确匹配，docs/05 §3.7） */
+    relaxedTexts: string[];
     /** EXPLORE_EXIT_TEXTS：进去就收不回来的入口（相机 / 拍照 / 浏览器…），命中即丢弃 */
     exitTexts: string[];
     /** EXPLORE_MAX_OFF_APP_STEPS：单次受控出界最多几步（docs/05 §3.7） */
@@ -319,6 +321,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       maxModelCalls: readInt(env, 'EXPLORE_MAX_MODEL_CALLS', DEFAULT_EXPLORE_MAX_MODEL_CALLS),
       modelTimeoutMs: readInt(env, 'EXPLORE_MODEL_TIMEOUT_MS', DEFAULT_EXPLORE_MODEL_TIMEOUT_MS),
       blockTexts: readList(env, 'EXPLORE_BLOCK_TEXTS'),
+      relaxedTexts: readList(env, 'EXPLORE_RELAXED_TEXTS'),
       exitTexts: readList(env, 'EXPLORE_EXIT_TEXTS'),
       maxOffAppSteps: readInt(env, 'EXPLORE_MAX_OFF_APP_STEPS', DEFAULT_EXPLORE_MAX_OFF_APP_STEPS),
       maxOffAppTotal: readInt(env, 'EXPLORE_MAX_OFF_APP_TOTAL', DEFAULT_EXPLORE_MAX_OFF_APP_TOTAL),

@@ -110,3 +110,41 @@ export async function switchEnvironment(
   if (request.swimlane !== undefined) record.swimlane = request.swimlane;
   return record;
 }
+
+/**
+ * 护栏文案的「本次运行生效版」（docs/05 §3.7）。
+ *
+ * 为什么放在这里：只有这一层知道「本次跑在哪个环境」（--env 或登录会话），
+ * 而 explore 包不许读配置 / 环境（R4 / R8）。放行只做「减条目」：
+ * - uat / test：从 blockTexts 里精确减掉 relaxedTexts 里的条目（如「去结算」）；
+ * - production / 环境未知：原样返回，一条都不放行（安全默认：宁可挡住，不可误点）；
+ * - exitTexts（相机 / 浏览器 / 开发调试）永不参与放行。
+ */
+export interface BlockTextsPlan {
+  /** 本次运行实际生效的禁止文案 */
+  blockTexts: string[];
+  /** 实际放行的条目（只有 uat / test 才可能非空） */
+  relaxed: string[];
+  /** 配置了但不在 blockTexts 里的条目（写错 / 已删）：不生效，只提示 */
+  unknown: string[];
+}
+
+export function planBlockTexts(
+  explore: AppConfig['explore'],
+  netEnv: string | undefined,
+): BlockTextsPlan {
+  // 会话文件里的 netEnv 是自由文本（可能带大小写），统一归一化后再判
+  const env = netEnv?.trim().toLowerCase();
+  if (env !== 'uat' && env !== 'test') {
+    return { blockTexts: explore.blockTexts, relaxed: [], unknown: [] };
+  }
+  const wanted = new Set(explore.relaxedTexts);
+  const relaxed: string[] = [];
+  const blockTexts = explore.blockTexts.filter((text) => {
+    if (!wanted.has(text)) return true;
+    relaxed.push(text);
+    return false;
+  });
+  const unknown = explore.relaxedTexts.filter((text) => !explore.blockTexts.includes(text));
+  return { blockTexts, relaxed, unknown };
+}

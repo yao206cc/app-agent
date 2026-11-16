@@ -36,7 +36,7 @@ import {
 import { parseGoal, parseRequirements } from '../target/index.js';
 import { openApp } from './app-session.js';
 import { hasFlag, readFlag } from './args.js';
-import { readEnvironmentRequest, switchEnvironment } from './environment.js';
+import { planBlockTexts, readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { buildCoverageReport, printCoverage } from './goal-coverage.js';
 import { runGoal, type GoalRunResult } from './goal-run.js';
 import { createLlmTrace } from './llm-trace.js';
@@ -248,6 +248,25 @@ async function main(): Promise<void> {
   logger.info('前置检查：通过');
 
   const netEnv = environment?.netEnv ?? session?.netEnv;
+  // 测试环境放行（docs/05 §3.7）：production 与环境未知一律不放行；EXIT_TEXTS 永不参与
+  const guard = planBlockTexts(config.explore, netEnv);
+  if (guard.relaxed.length > 0) {
+    logger.warn(
+      '护栏放行（' +
+        netEnv +
+        '）：' +
+        guard.relaxed.join(' / ') +
+        ' —— 只对本次运行生效，production 仍禁止',
+    );
+    trace.write({ kind: 'guard.relax', detail: '环境 ' + netEnv + ' 放行：' + guard.relaxed.join(' / ') });
+  }
+  if (guard.unknown.length > 0) {
+    logger.warn(
+      'EXPLORE_RELAXED_TEXTS 未生效：' +
+        guard.unknown.join(' / ') +
+        ' 不在 EXPLORE_BLOCK_TEXTS 里（拼写或条目已删）',
+    );
+  }
   const memory = new MemoryStore(
     join(config.run.memoryDir, config.app.bundleName, netEnv ?? 'unknown'),
   );
@@ -276,7 +295,7 @@ async function main(): Promise<void> {
   const decider = createGoalDecider({
     inference,
     model: modelName,
-    blockTexts: config.explore.blockTexts,
+    blockTexts: guard.blockTexts,
     exitTexts: config.explore.exitTexts,
     timeoutMs: config.explore.modelTimeoutMs,
   });

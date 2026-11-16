@@ -47,7 +47,7 @@ import { FileStore, type RunRecord, type SessionRecord } from '../store/index.js
 import { openApp } from './app-session.js';
 import { recoverInApp } from './app-guard.js';
 import { readFlag } from './args.js';
-import { readEnvironmentRequest, switchEnvironment } from './environment.js';
+import { planBlockTexts, readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { readDecisions } from './explore-replay.js';
 import { runPreflight } from './preflight.js';
 import { readSession } from './session.js';
@@ -190,6 +190,27 @@ async function main(): Promise<void> {
     );
   }
 
+  // 测试环境放行（docs/05 §3.7）：先读会话，环境未知时一律不放行
+  const session = await readSession(config.session.dir, config.app.bundleName);
+  const netEnv = envRequest?.netEnv ?? session?.netEnv;
+  const guard = planBlockTexts(config.explore, netEnv);
+  if (guard.relaxed.length > 0) {
+    logger.warn(
+      '护栏放行（' +
+        netEnv +
+        '）：' +
+        guard.relaxed.join(' / ') +
+        ' —— 只对本次运行生效，production 仍禁止',
+    );
+  }
+  if (guard.unknown.length > 0) {
+    logger.warn(
+      'EXPLORE_RELAXED_TEXTS 未生效：' +
+        guard.unknown.join(' / ') +
+        ' 不在 EXPLORE_BLOCK_TEXTS 里（拼写或条目已删）',
+    );
+  }
+
   // 决策来源在连设备之前建好：模型配不全就立刻退出，不浪费一轮真机
   // 模型对话打印在 run 建好前就要可用：先只打控制台，attach 之后再落 trace
   const llmTrace = createLlmTrace({ level: config.log.llmTrace, currentStep: () => stepIndex });
@@ -212,7 +233,7 @@ async function main(): Promise<void> {
     decider = createModelDecider({
       inference,
       model: modelName,
-      blockTexts: config.explore.blockTexts,
+      blockTexts: guard.blockTexts,
       exitTexts: config.explore.exitTexts,
       timeoutMs: config.explore.modelTimeoutMs,
     });
@@ -252,6 +273,9 @@ async function main(): Promise<void> {
   const store = new FileStore(config.run.runsDir);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
   const trace = store.createTrace(run);
+  if (guard.relaxed.length > 0) {
+    trace.write({ kind: 'guard.relax', detail: '环境 ' + netEnv + ' 放行：' + guard.relaxed.join(' / ') });
+  }
   llmTrace.attach(trace);
   const onEvent: TraceSink = (draft) => {
     trace.write(draft);
@@ -268,7 +292,6 @@ async function main(): Promise<void> {
   await store.setPreflight(run, preflight);
   if (environment !== undefined) await store.setEnvironment(run, environment);
 
-  const session = await readSession(config.session.dir, config.app.bundleName);
   if (session !== null) {
     const record: SessionRecord = {
       pin: session.pin,

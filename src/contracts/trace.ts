@@ -7,6 +7,7 @@
 export type TraceKind =
   | 'run.start'
   | 'preflight'
+  | 'guard.relax'
   | 'observe'
   | 'llm.request'
   | 'llm.response'
