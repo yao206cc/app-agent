@@ -25,7 +25,7 @@ import {
   type ExploreObservation,
   type GoalDecider,
 } from '../explore/index.js';
-import { judgeGoal } from '../judge/coverage.js';
+import { judgeGoal, withAnchorUniqueness, type PageTexts } from '../judge/coverage.js';
 import { pageErrorHit, type Observation, type VisionJudge } from '../judge/index.js';
 import { logger } from '../logger/index.js';
 import { flatten, signatureOf } from '../perception/index.js';
@@ -268,6 +268,19 @@ export async function runGoal(
   let scrollRevisits = 0;
   const actions: string[] = [];
   const pagesSeen = new Set<string>();
+  /** 本轮见过的页面文案（按指纹去重）：锚点唯一性抽检用，只存文案不存布局树 */
+  const pageTexts: PageTexts[] = [];
+  const pageTextSeen = new Set<string>();
+  const notePageTexts = (current: ExploreObservation): void => {
+    if (current.layout === null || pageTextSeen.has(current.signature)) return;
+    pageTextSeen.add(current.signature);
+    const texts = flatten(current.layout)
+      .map((node) => node.text?.trim())
+      .filter((text): text is string => text !== undefined && text !== '');
+    const entry: PageTexts = { signature: current.signature, texts };
+    if (current.title !== undefined) entry.title = current.title;
+    pageTexts.push(entry);
+  };
   const path: MemoryGoalStep[] = [];
   const deadEnds: GoalDeadEnd[] = [];
   const deterministicOnly = goal.successCriteria.every((criterion) => criterion.kind !== 'visual');
@@ -306,6 +319,7 @@ export async function runGoal(
   }
   pagesSeen.add(observation.signature);
   recordPage(snapshot, observation);
+  notePageTexts(observation);
   let evidence = await capturePageEvidence(device, deps.pagesDir, observation);
 
   const scopeOf = (): CoverageScope => {
@@ -318,7 +332,7 @@ export async function runGoal(
     return scope;
   };
 
-  const judgeNow = (): Promise<CoverageVerdict> => {
+  const judgeNow = async (): Promise<CoverageVerdict> => {
     const input = {
       runId: run.runId,
       goal,
@@ -327,7 +341,8 @@ export async function runGoal(
       scope: scopeOf(),
       ...(requirementId === undefined ? {} : { requirementId }),
     };
-    return judgeGoal(input, vision);
+    // 锚点唯一性抽检：本轮见过的页面文案回查，只提示不改结论（docs/09 R25）
+    return withAnchorUniqueness(await judgeGoal(input, vision), pageTexts);
   };
 
   /**
@@ -430,6 +445,7 @@ export async function runGoal(
     observation = next;
     pagesSeen.add(next.signature);
     recordPage(snapshot, next);
+    notePageTexts(next);
     evidence = await capturePageEvidence(device, deps.pagesDir, next);
     return true;
   };
@@ -833,6 +849,7 @@ export async function runGoal(
     }
     pagesSeen.add(executed.next.signature);
     recordPage(snapshot, executed.next, actionKey);
+    notePageTexts(executed.next);
     observation = executed.next;
     evidence = {
       screenshotPath: executed.artifacts.screenshotPath,

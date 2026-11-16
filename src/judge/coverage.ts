@@ -95,6 +95,40 @@ export function checkAnchor(goal: GoalSpec, layout: LayoutNode | null): Coverage
       };
 }
 
+/** 一轮里见过的页面文案（唯一性抽检输入）：只存文案，不存布局树。 */
+export interface PageTexts {
+  signature: string;
+  title?: string;
+  texts: string[];
+}
+
+/** 抽检结果里最多列几个页面：报告要能读，不是流水账。 */
+const UNIQUENESS_PAGE_LIMIT = 5;
+
+/**
+ * 锚点唯一性抽检（docs/05 §3.12 / docs/09 R25）：只提示，不改结论。
+ *
+ * 锚点 pass 只证明「当前页有它」，证明不了「只有这一页有它」。
+ * 用本轮见过的所有页面文案回查：≥2 个页面都有 → shared，并列出这些页面。
+ */
+export function withAnchorUniqueness(verdict: CoverageVerdict, pages: PageTexts[]): CoverageVerdict {
+  const anchor = verdict.anchor;
+  if (anchor === undefined || anchor.status !== 'pass') return verdict;
+  const element = anchor.element;
+  if (element === undefined) return verdict;
+  if (pages.length === 0) return { ...verdict, anchor: { ...anchor, uniqueness: 'unknown' } };
+  const hits = pages.filter((page) => page.texts.some((text) => text.includes(element)));
+  if (hits.length <= 1) return { ...verdict, anchor: { ...anchor, uniqueness: 'unique' } };
+  return {
+    ...verdict,
+    anchor: {
+      ...anchor,
+      uniqueness: 'shared',
+      sharedPages: hits.slice(0, UNIQUENESS_PAGE_LIMIT).map((page) => page.title ?? page.signature.slice(0, 8)),
+    },
+  };
+}
+
 function uniqueEvidence(verdicts: Verdict[]): string[] {
   const seen = new Set<string>();
   const paths: string[] = [];

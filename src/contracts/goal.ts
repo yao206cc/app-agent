@@ -33,6 +33,10 @@ export interface CoverageAnchor {
   element?: string;
   status: AnchorStatus;
   reason: string;
+  /** 唯一性抽检：unique 只在本轮这一页出现 / shared 多页都有 / unknown 没抽检（docs/09 R25） */
+  uniqueness?: 'unique' | 'shared' | 'unknown';
+  /** shared 时也出现该文案的页面（最多 5 个，标题或指纹前 8 位） */
+  sharedPages?: string[];
 }
 
 /** 一个可探索的目标：一句话目标或 PRD 拆出来的一条需求。 */

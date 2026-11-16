@@ -103,7 +103,14 @@ function describeScope(verdict: CoverageVerdict): string {
 function describeAnchor(verdict: CoverageVerdict): string | undefined {
   const anchor = verdict.anchor;
   if (anchor === undefined) return undefined;
-  const label = anchor.status === 'pass' ? '通过' : anchor.status === 'miss' ? '未命中' : '缺失';
+  let label = anchor.status === 'pass' ? '通过' : anchor.status === 'miss' ? '未命中' : '缺失';
+  if (anchor.status === 'pass') {
+    if (anchor.uniqueness === 'shared') {
+      label = '通过 · 多页都有：' + (anchor.sharedPages ?? []).join('、');
+    } else if (anchor.uniqueness === 'unique') {
+      label = '通过 · 唯一';
+    }
+  }
   const where =
     anchor.page === undefined
       ? '（未声明页面）'
@@ -144,6 +151,10 @@ export function printCoverage(report: CoverageReport): void {
   ).length;
   if (anchorIssues > 0) {
     logger.info('锚点问题：' + anchorIssues + ' 条（判据可能不是在目标页面上通过的，见 docs/09 R25）');
+  }
+  const sharedAnchors = report.goals.filter((verdict) => verdict.anchor?.uniqueness === 'shared').length;
+  if (sharedAnchors > 0) {
+    logger.info('锚点不唯一：' + sharedAnchors + ' 条（判据可能不是该页独有，建议人工复核）');
   }
 
   const matrix = report.requirementCoverage;
