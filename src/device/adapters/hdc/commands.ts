@@ -29,6 +29,20 @@ export function missionListArgs(): string[] {
   return ['shell', 'aa', 'dump', '-l'];
 }
 
+/** 查应用进程号（hilog 按 pid 过滤用，docs/05 §3.6）。 */
+export function pidOfArgs(bundleId: string): string[] {
+  return ['shell', 'pidof', bundleId];
+}
+
+/**
+ * 应用进程最近日志里的 URL（docs/05 §3.6）。
+ * -x 非阻塞读完退出；-P 只取该进程；-e 只取含 URL 的行。
+ * 真机实测（2026-11-16）：0.2s / 35 行 / 19KB，可放进前置检查。
+ */
+export function recentUrlLogArgs(pid: string): string[] {
+  return ['shell', 'hilog', '-x', '-P', pid, '-e', 'https?://'];
+}
+
 /**
  * 给设备端 shell 加引号（单引号包裹，内部单引号按 POSIX 规则转义）。
  *

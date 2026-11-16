@@ -42,7 +42,7 @@ import { FileStore, StateStore, type DataStateEntry, type SessionRecord } from '
 import { parsePoints } from '../target/index.js';
 import { openApp, tapByText } from './app-session.js';
 import { readEnvironmentRequest, switchEnvironment } from './environment.js';
-import { runPreflight } from './preflight.js';
+import { runPreflight } from './preflight/index.js';
 import { readSession } from './session.js';
 import { hasFlag, readFlag, readFlags } from './args.js';
 
@@ -365,19 +365,33 @@ async function main(): Promise<void> {
     await runNav(device, step, region, '全局导航');
   }
 
+  // 登录会话（docs/05 §3.9）：只记 pin / 环境 / 时间，不记密码。
+  // 提前读：前置检查的「期望环境」优先取 --env，其次取上次登录环境（docs/05 §3.6）。
+  const session = await readSession(config.session.dir, config.app.bundleName);
+
   // 运行前置检查（docs/05 §3.6）：放在全局导航之后，才能检查「我的」这类页面上的登录态信号
   const preflight = hasFlag(argv, 'no-preflight')
     ? null
-    : await runPreflight(device, {
-        bundleName: config.app.bundleName,
-        errorPatterns: config.judge.errorPatterns,
-        loginMarkers: config.preflight.loginMarkers,
-      });
+    : await runPreflight(
+        device,
+        {
+          bundleName: config.app.bundleName,
+          errorPatterns: config.judge.errorPatterns,
+          loginMarkers: config.preflight.loginMarkers,
+          expectedEnv: environment?.netEnv ?? session?.netEnv,
+          envHostMarkers: config.preflight.envHostMarkers,
+          envStrict: config.preflight.envStrict,
+        },
+        'point',
+      );
   if (preflight !== null) {
     if (preflight.ok) {
       logger.info('前置检查：通过');
     } else {
       for (const reason of preflight.reasons) logger.error('前置检查未通过：' + reason);
+    }
+    for (const warning of preflight.warnings) logger.warn('前置检查告警：' + warning);
+    if (!preflight.ok) {
       for (const tip of preflight.advice) logger.info('  建议：' + tip);
     }
   }
@@ -403,9 +417,7 @@ async function main(): Promise<void> {
   if (preflight !== null) await store.setPreflight(run, preflight);
   if (environment !== undefined) await store.setEnvironment(run, environment);
 
-  // 登录会话（docs/05 §3.9）：只记 pin / 环境 / 时间，不记密码。
   // 环境不一致只提示不阻断：换环境本身不影响定点执行，影响的是结论归属。
-  const session = await readSession(config.session.dir, config.app.bundleName);
   if (session !== null) {
     const record: SessionRecord = {
       pin: session.pin,

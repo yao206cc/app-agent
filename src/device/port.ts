@@ -64,4 +64,10 @@ export interface DevicePort {
 
   /** 当前前台应用（鸿蒙当前不可用，返回 null；见 docs/05 §3.2） */
   foreground(): Promise<{ bundleId: string; ability?: string } | null>;
+
+  /**
+   * 应用进程最近出现过的域名，时间顺序（旧 → 新）；不支持 / 取不到时返回 null。
+   * 只用于「环境观测」这类证据，不参与判定（docs/07 准则 4）。
+   */
+  recentHosts(bundleId: string): Promise<string[] | null>;
 }

@@ -11,6 +11,7 @@ import type { LayoutNode, Point } from '../../../contracts/index.js';
 import type { DevicePort, DeviceTarget } from '../../port.js';
 import { HdcError, classifyAaFailure } from './errors.js';
 import { runHdc, type CommandResult } from './exec.js';
+import { parseHosts } from './hosts.js';
 import { parseLayout } from './layout.js';
 import { parseForeground } from './missions.js';
 import {
@@ -26,6 +27,8 @@ import {
   listTargetsArgs,
   longClickArgs,
   missionListArgs,
+  pidOfArgs,
+  recentUrlLogArgs,
   screenCapArgs,
   startArgs,
   swipeArgs,
@@ -159,6 +162,23 @@ export class HdcDevice implements DevicePort {
   async foreground(): Promise<{ bundleId: string; ability?: string } | null> {
     const result = await this.exec(missionListArgs());
     return parseForeground(result.stdout);
+  }
+
+  /**
+   * 应用进程最近出现过的域名（docs/05 §3.6）。
+   * 取不到就返回 null：这是证据，不是判据，不许因为观测失败打断运行。
+   */
+  async recentHosts(bundleId: string): Promise<string[] | null> {
+    try {
+      const pidResult = await this.exec(pidOfArgs(bundleId));
+      const pid = pidResult.stdout.trim().split(/\s+/)[0] ?? '';
+      if (!/^\d+$/.test(pid)) return null;
+      const logResult = await this.exec(recentUrlLogArgs(pid));
+      if (logResult.code !== 0) return null;
+      return parseHosts(logResult.stdout);
+    } catch {
+      return null;
+    }
   }
 
   private async resolveMainElement(bundleId: string): Promise<string> {

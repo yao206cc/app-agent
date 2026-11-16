@@ -36,6 +36,15 @@ export interface LoginConfig {
   accounts: { production?: string; uat?: string; test?: string };
 }
 
+/**
+ * 环境 → 域名特征（docs/05 §3.6）。
+ * 只用于前置检查的「环境观测」：命中别的环境只 warn，不参与 blocked 判定。
+ */
+export interface EnvHostMarker {
+  env: string;
+  hosts: string[];
+}
+
 export interface AppConfig {
   device: { serial?: string };
   /**
@@ -56,8 +65,12 @@ export interface AppConfig {
   joyspace: { cmd: string };
   /** 判定用：页面上出现这些文案就认为「页面没渲染出来」，判 blocked 而不是 fail */
   judge: { errorPatterns: string[] };
-  /** 运行前置检查用：页面上出现这些文案就认为「未登录 / 登录态失效」（docs/05 §3.6） */
-  preflight: { loginMarkers: string[] };
+  /**
+   * 运行前置检查（docs/05 §3.6）。
+   * loginMarkers 是业务文案；envHostMarkers 是环境域名特征（证据用）；
+   * envStrict=false 时环境不一致只 warn（hilog 缓冲区是历史，不能当判据）。
+   */
+  preflight: { loginMarkers: string[]; envHostMarkers: EnvHostMarker[]; envStrict: boolean };
   /** 取证前关浮层用的关闭文案（docs/05 §3.3.2）；空 = 只靠右上角按钮与点外部兜底 */
   overlay: { dismissTexts: string[] };
   /** runsDir = 证据目录；statesDir = 数据态知识库目录（§3.5）；memoryDir = 探索记忆（§3.11） */
@@ -250,6 +263,39 @@ function readJsonObject(env: NodeJS.ProcessEnv, key: string): Record<string, unk
 }
 
 /**
+ * 读环境 → 域名特征（ENV_HOST_MARKERS，docs/05 §3.6）。
+ * 格式 `env:host1|host2,env2:host3`；写错立刻报错，不静默跳过（AGENTS §3.5）。
+ */
+function readEnvHostMarkers(env: NodeJS.ProcessEnv): EnvHostMarker[] {
+  const raw = readOptional(env, 'ENV_HOST_MARKERS');
+  if (raw === undefined) return [];
+  const out: EnvHostMarker[] = [];
+  for (const item of raw.split(',')) {
+    const entry = item.trim();
+    if (entry === '') continue;
+    const at = entry.indexOf(':');
+    if (at <= 0 || at === entry.length - 1) {
+      throw new Error(
+        'ENV_HOST_MARKERS 每项格式是 env:host1|host2，当前是「' + entry + '」（参考 .env.example）',
+      );
+    }
+    const envName = entry.slice(0, at).trim();
+    const hosts = entry
+      .slice(at + 1)
+      .split('|')
+      .map((host) => host.trim())
+      .filter((host) => host !== '');
+    if (envName === '' || hosts.length === 0) {
+      throw new Error(
+        'ENV_HOST_MARKERS 每项格式是 env:host1|host2，当前是「' + entry + '」（参考 .env.example）',
+      );
+    }
+    out.push({ env: envName, hosts });
+  }
+  return out;
+}
+
+/**
  * 纯函数：只吃 env，不读全局状态，便于单测与重放。
  * 缺必填项立刻抛错，不允许跑到一半才炸（AGENTS.md §3.5）。
  */
@@ -294,7 +340,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     reasoning: readModel(env, 'REASONING_MODEL'),
     joyspace: { cmd: readOptional(env, 'JOYSPACE_CMD') ?? DEFAULT_JOYSPACE_CMD },
     judge: { errorPatterns: readList(env, 'PAGE_ERROR_PATTERNS') },
-    preflight: { loginMarkers: readList(env, 'LOGIN_MARKERS') },
+    preflight: {
+      loginMarkers: readList(env, 'LOGIN_MARKERS'),
+      envHostMarkers: readEnvHostMarkers(env),
+      envStrict: readBool(env, 'PREFLIGHT_ENV_STRICT', false),
+    },
     overlay: { dismissTexts: readList(env, 'DISMISS_TEXTS') },
     run: {
       runsDir: DEFAULT_RUNS_DIR,

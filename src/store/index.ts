@@ -49,11 +49,37 @@ export interface StepArtifacts {
  * 记在 run.json 里而不是塞进 steps：检查没通过时一条定点都没执行，
  * judge 据此把全部定点判 blocked（不是 fail）。
  */
+/** 单个检查项的结果（docs/05 §3.6）。 */
+export interface PreflightCheckRecord {
+  id: string;
+  status: 'pass' | 'warn' | 'block' | 'skip';
+  /** 命中说明（warn / block）或跳过原因（skip） */
+  detail?: string;
+}
+
+/** 环境观测证据（docs/05 §3.6）：只记录，不参与 ok 判定。 */
+export interface PreflightObservation {
+  /** 观测到的环境；识别不出来是 null */
+  env: string | null;
+  /** 支撑判断的域名；没识别出来是 null */
+  host: string | null;
+  /** 最近出现过的域名（去重，最多 10 条），供人工复核 */
+  hosts: string[];
+}
+
 export interface PreflightRecord {
   ok: boolean;
   checkedAt: string;
+  /** 场景（point / explore / goal）：同一份检查项按场景组合（docs/05 §3.6） */
+  profile: string;
+  /** 每个检查项的结果，顺序 = 执行顺序 */
+  checks: PreflightCheckRecord[];
   reasons: string[];
   advice: string[];
+  /** 非阻断告警（如环境观测不一致）：ok 仍为 true */
+  warnings: string[];
+  /** 环境观测证据：没观测到就不存在 */
+  observed?: PreflightObservation;
 }
 
 /**

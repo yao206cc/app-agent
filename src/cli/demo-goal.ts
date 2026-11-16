@@ -40,7 +40,7 @@ import { planBlockTexts, readEnvironmentRequest, switchEnvironment } from './env
 import { buildCoverageReport, printCoverage } from './goal-coverage.js';
 import { runGoal, type GoalRunResult } from './goal-run.js';
 import { createLlmTrace } from './llm-trace.js';
-import { runPreflight } from './preflight.js';
+import { runPreflight } from './preflight/index.js';
 import { readSession } from './session.js';
 import { fetchJoyspaceDoc } from './prd-intake.js';
 
@@ -192,11 +192,21 @@ async function main(): Promise<void> {
   await openApp(device, config.app);
   logger.info('已启动 ' + config.app.bundleName + '（冷启动）');
 
-  const preflight = await runPreflight(device, {
-    bundleName: config.app.bundleName,
-    errorPatterns: config.judge.errorPatterns,
-    loginMarkers: config.preflight.loginMarkers,
-  });
+  // 登录会话（docs/05 §3.9）：提前读，前置检查的「期望环境」优先取 --env，其次取上次登录环境
+  const session = await readSession(config.session.dir, config.app.bundleName);
+
+  const preflight = await runPreflight(
+    device,
+    {
+      bundleName: config.app.bundleName,
+      errorPatterns: config.judge.errorPatterns,
+      loginMarkers: config.preflight.loginMarkers,
+      expectedEnv: environment?.netEnv ?? session?.netEnv,
+      envHostMarkers: config.preflight.envHostMarkers,
+      envStrict: config.preflight.envStrict,
+    },
+    'goal',
+  );
 
   const store = new FileStore(config.run.runsDir);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
@@ -217,7 +227,6 @@ async function main(): Promise<void> {
   await store.setPreflight(run, preflight);
   if (environment !== undefined) await store.setEnvironment(run, environment);
 
-  const session = await readSession(config.session.dir, config.app.bundleName);
   if (session !== null) {
     const record = { pin: session.pin, netEnv: session.netEnv, loggedInAt: session.loggedInAt };
     if (environment !== undefined && environment.netEnv !== session.netEnv) {
@@ -228,6 +237,7 @@ async function main(): Promise<void> {
     await store.setSession(run, record);
   }
 
+  for (const warning of preflight.warnings) logger.warn('前置检查告警：' + warning);
   if (!preflight.ok) {
     for (const reason of preflight.reasons) logger.error('前置检查未通过：' + reason);
     for (const tip of preflight.advice) logger.info('  建议：' + tip);

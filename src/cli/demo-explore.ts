@@ -49,7 +49,7 @@ import { recoverInApp } from './app-guard.js';
 import { readFlag } from './args.js';
 import { planBlockTexts, readEnvironmentRequest, switchEnvironment } from './environment.js';
 import { readDecisions } from './explore-replay.js';
-import { runPreflight } from './preflight.js';
+import { runPreflight } from './preflight/index.js';
 import { readSession } from './session.js';
 import { createLlmTrace } from './llm-trace.js';
 
@@ -264,11 +264,18 @@ async function main(): Promise<void> {
   await openApp(device, config.app);
   logger.info('已启动 ' + config.app.bundleName + '（冷启动）');
 
-  const preflight = await runPreflight(device, {
-    bundleName: config.app.bundleName,
-    errorPatterns: config.judge.errorPatterns,
-    loginMarkers: config.preflight.loginMarkers,
-  });
+  const preflight = await runPreflight(
+    device,
+    {
+      bundleName: config.app.bundleName,
+      errorPatterns: config.judge.errorPatterns,
+      loginMarkers: config.preflight.loginMarkers,
+      expectedEnv: netEnv,
+      envHostMarkers: config.preflight.envHostMarkers,
+      envStrict: config.preflight.envStrict,
+    },
+    'explore',
+  );
 
   const store = new FileStore(config.run.runsDir);
   const run = await store.createRun({ device: choice.serial, bundleName: config.app.bundleName });
@@ -306,6 +313,7 @@ async function main(): Promise<void> {
     await store.setSession(run, record);
   }
 
+  for (const warning of preflight.warnings) logger.warn('前置检查告警：' + warning);
   if (!preflight.ok) {
     for (const reason of preflight.reasons) logger.error('前置检查未通过：' + reason);
     for (const tip of preflight.advice) logger.info('  建议：' + tip);

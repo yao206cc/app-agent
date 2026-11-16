@@ -21,7 +21,12 @@ import {
 } from '../judge/index.js';
 import { logger, setLogLevel } from '../logger/index.js';
 import { renderMarkdown, summarize, type ReportPoint } from '../report/index.js';
-import { stepDirName, TraceWriter, type PreflightRecord } from '../store/index.js';
+import {
+  stepDirName,
+  TraceWriter,
+  type PreflightCheckRecord,
+  type PreflightRecord,
+} from '../store/index.js';
 import { parsePoints } from '../target/index.js';
 import { readFlag } from './args.js';
 import { createLlmTrace } from './llm-trace.js';
@@ -200,14 +205,34 @@ function parseStateBlocks(raw: unknown): Map<string, { stateId: string; reason: 
 
 function parsePreflight(raw: unknown): PreflightRecord | undefined {
   if (!isRecord(raw) || !isRecord(raw.preflight)) return undefined;
-  const { ok, checkedAt, reasons, advice } = raw.preflight;
+  const { ok, checkedAt, reasons, advice, warnings, profile, checks } = raw.preflight;
   if (typeof ok !== 'boolean' || typeof checkedAt !== 'string') return undefined;
   return {
     ok,
     checkedAt,
+    // 老 run 没有 profile / checks / warnings：按「未知场景 + 空明细」读，不猜
+    profile: typeof profile === 'string' ? profile : 'unknown',
+    checks: parsePreflightChecks(checks),
     reasons: Array.isArray(reasons) ? reasons.filter((item): item is string => typeof item === 'string') : [],
     advice: Array.isArray(advice) ? advice.filter((item): item is string => typeof item === 'string') : [],
+    warnings: Array.isArray(warnings)
+      ? warnings.filter((item): item is string => typeof item === 'string')
+      : [],
   };
+}
+
+/** 前置检查明细（docs/05 §3.6）：老 run 没有该字段 = 空表。 */
+function parsePreflightChecks(raw: unknown): PreflightCheckRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PreflightCheckRecord[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const { id, status, detail } = item;
+    if (typeof id !== 'string') continue;
+    if (status !== 'pass' && status !== 'warn' && status !== 'block' && status !== 'skip') continue;
+    out.push(typeof detail === 'string' ? { id, status, detail } : { id, status });
+  }
+  return out;
 }
 
 function printVerdicts(points: ReportPoint[]): void {
@@ -242,6 +267,9 @@ async function main(): Promise<void> {
   if (preflight !== undefined && !preflight.ok) {
     logger.error('前置检查未通过：' + preflight.reasons.join('；'));
     for (const tip of preflight.advice) logger.info('  建议：' + tip);
+  }
+  if (preflight !== undefined) {
+    for (const warning of preflight.warnings) logger.warn('前置检查告警：' + warning);
   }
 
   const byId = new Map(points.map((point) => [point.id, point]));
