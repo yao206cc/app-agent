@@ -15,6 +15,7 @@
     "demo:judge": "tsx src/cli/demo-judge.ts",
     "demo:state": "tsx src/cli/demo-state.ts",
     "demo:login": "tsx src/cli/demo-login.ts",
+    "demo:preflight": "tsx src/cli/demo-preflight.ts",
     "demo:explore": "tsx src/cli/demo-explore.ts",
     "demo:goal": "tsx src/cli/demo-goal.ts",
     "build": "tsc",

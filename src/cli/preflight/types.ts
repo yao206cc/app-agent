@@ -7,9 +7,6 @@
 import type { EnvHostMarker } from '../../config/index.js';
 import type { LayoutNode } from '../../contracts/index.js';
 
-/** 场景：同一份检查项按场景组合（docs/05 §3.6）。 */
-export type PreflightProfile = 'point' | 'explore' | 'goal';
-
 /** 检查项需要的共享事实：一次采集，多项复用。 */
 export interface PreflightFacts {
   layout: LayoutNode | null;

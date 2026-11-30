@@ -14,9 +14,9 @@ import { foregroundCheck } from './checks/foreground.js';
 import { layoutCheck } from './checks/layout.js';
 import { loginCheck } from './checks/login.js';
 import { pageErrorCheck } from './checks/page-error.js';
-import type { PreflightCheck, PreflightFacts, PreflightOptions, PreflightProfile } from './types.js';
+import type { PreflightCheck, PreflightFacts, PreflightOptions } from './types.js';
 
-export type { PreflightOptions, PreflightProfile } from './types.js';
+export type { PreflightOptions } from './types.js';
 
 /** 检查项清单：顺序 = 执行顺序。 */
 export const PREFLIGHT_CHECKS: readonly PreflightCheck[] = [
@@ -31,11 +31,14 @@ export const PREFLIGHT_CHECKS: readonly PreflightCheck[] = [
  * 场景 → 检查项 id（docs/05 §3.6）。
  * 今天三个场景用同一组；这张表是唯一扩展点：新增场景只改这里，不改检查项。
  */
-export const PREFLIGHT_PROFILES: Record<PreflightProfile, readonly string[]> = {
+export const PREFLIGHT_PROFILES = {
   point: ['layout', 'foreground', 'page-error', 'login', 'environment'],
   explore: ['layout', 'foreground', 'page-error', 'login', 'environment'],
   goal: ['layout', 'foreground', 'page-error', 'login', 'environment'],
-};
+} as const satisfies Record<string, readonly string[]>;
+
+/** 场景名从组合表派生：新增场景只维护表，不重复维护类型与入口名单。 */
+export type PreflightProfile = keyof typeof PREFLIGHT_PROFILES;
 
 /**
  * 返回 ok=false 时调用方一条定点都不执行，judge 判全部 blocked。
@@ -47,7 +50,15 @@ export async function runPreflight(
   profile: PreflightProfile = 'point',
 ): Promise<PreflightRecord> {
   const checkedAt = new Date().toISOString();
-  const enabledIds = PREFLIGHT_PROFILES[profile];
+  if (!Object.hasOwn(PREFLIGHT_PROFILES, profile)) {
+    throw new Error('未知前置检查场景「' + profile + '」：请使用 ' + Object.keys(PREFLIGHT_PROFILES).join(' / '));
+  }
+  const enabledIds: readonly string[] = PREFLIGHT_PROFILES[profile];
+  const registeredIds = new Set(PREFLIGHT_CHECKS.map((check) => check.id));
+  const missing = enabledIds.filter((id) => !registeredIds.has(id));
+  if (missing.length > 0) {
+    throw new Error('前置检查场景「' + profile + '」引用未注册检查项：' + missing.join(' / '));
+  }
   const enabled = PREFLIGHT_CHECKS.filter((check) => enabledIds.includes(check.id));
   const needs = new Set(enabled.flatMap((check) => check.needs));
 
